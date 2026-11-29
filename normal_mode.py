@@ -11,7 +11,7 @@ import pdf_catalog
 from update_age import format_updated
 from normal_search import StackStore, add_to_stack, file_info, parse_search_query, path_key, search_files
 from normal_preview import HEADING_HEIGHT, FILE_NAME_TITLE_WIDTH, NormalPreview
-from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING, PreviewDivider
 from pdf_folder_filter import FolderFilter
 
 
@@ -134,7 +134,8 @@ class NormalMode(NormalPreview):
             expand=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
             padding=8, margin=ft.Margin.only(top=HINT_HEIGHT),
             bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, visible=False)
-        self.body = ft.Row([self.lists, self.preview_panel], expand=True,
+        self.preview_divider = PreviewDivider(page, self.preview_panel, self.set_preview_layout, self.focus_preview)
+        self.body = ft.Row([self.lists, self.preview_divider.control, self.preview_panel], expand=True, spacing=0,
                            vertical_alignment=ft.CrossAxisAlignment.STRETCH)
         self.tabs = ft.Tabs(length=2, selected_index=0, expand=True, on_change=self.on_tab_change,
             content=ft.Column([self.tab_bar, self.toolbar, self.body], expand=True, spacing=TOOLBAR_SPACING))

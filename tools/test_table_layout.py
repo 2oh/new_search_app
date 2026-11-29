@@ -99,6 +99,15 @@ async def run(root):
             assert scope['preview_focus_overlay'].visible and all(c.visible for c in scope['bom_actions'])
             assert scope['table_header'].disabled and preview.hint.visible
             assert preview.heading.height == table.heading_row_height
+            assert preview.divider.control.visible
+            original_width = preview.panel.width
+            preview.divider.control.on_horizontal_drag_start(SimpleNamespace(global_position=SimpleNamespace(x=600)))
+            await preview.divider.control.on_horizontal_drag_end(SimpleNamespace(global_position=SimpleNamespace(x=-500)))
+            assert preview.panel.width > original_width
+            assert preview.heading.content.controls[-1].width == 220
+            assert preview.index == eligible[0]
+            preview.divider.adjustment = 0
+            preview.resize()
             preview_columns = preview.heading.content.controls
             assert [c.content.value for c in preview_columns[:-1]] == [
                 '項番', '品名', '材料', '品番/PG名', '抽出対象']
@@ -137,6 +146,7 @@ async def run(root):
                 assert launch.await_count == 1
             await page.on_keyboard_event(SimpleNamespace(key='Escape'))
             assert not preview.panel.visible and scope['table_area'].visible
+            assert not preview.divider.control.visible
             assert not scope['preview_focus_overlay'].visible and all(c.visible for c in scope['bom_actions'])
             assert not scope['table_header'].disabled and not preview.hint.visible
             assert all(a is b for a, b in zip(closed_rows, table.rows))

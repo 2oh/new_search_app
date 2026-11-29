@@ -6,7 +6,7 @@ from pathlib import Path
 import flet as ft
 import pandas as pd
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
-from preview_layout import BUTTON_GAP, HINT_HEIGHT
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, PreviewDivider
 
 
 ROW_HEIGHT = 58
@@ -69,6 +69,7 @@ class BomPreview:
             self.image], expand=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
             padding=8, margin=ft.Margin.only(top=HINT_HEIGHT),
             bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, visible=False)
+        self.divider = PreviewDivider(page, self.panel, self.resize, self.focus)
 
     @staticmethod
     def columns(controls):
@@ -111,7 +112,21 @@ class BomPreview:
             await self.key_target.focus()
 
     def resize(self):
-        self.panel.width = max(420, (self.page.width or 1200) * .46)
+        width = self.page.width or 1200
+        default = max(420, width * .46)
+        heading_columns = self.heading.content
+        fixed_width = sum(cell.width or 0 for cell in heading_columns.controls[:-1])
+        # Margins, divider and table gaps are outside the two flexible columns.
+        fixed_width += 20 + self.divider.control.width + 2 * self.heading.padding + 5 * heading_columns.spacing
+        min_pdf, min_name = 220, 36
+        self.panel.width = self.divider.fit(default, width - fixed_width - min_pdf - min_name)
+        flexible = width - self.panel.width - fixed_width
+        fixed_pdf = flexible * 5 / 7 < min_pdf
+        rows = [heading_columns, self.hint_strip.content, *(row.content for row in self.list.controls)]
+        for row in rows:
+            pdf_cell = row.controls[-1]
+            pdf_cell.width = min_pdf if fixed_pdf else None
+            pdf_cell.expand = None if fixed_pdf else 5
 
     def track_scroll(self, event):
         self.offset, self.viewport = event.pixels, event.viewport_dimension
@@ -162,6 +177,7 @@ class BomPreview:
 
     def set_visible(self, visible):
         self.panel.visible = self.listing.visible = self.key_target.visible = self.hint.visible = visible
+        self.divider.set_visible(visible)
         if self.on_visibility:
             self.on_visibility(visible)
 

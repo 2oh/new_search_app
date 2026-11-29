@@ -452,6 +452,7 @@ class CompositeMode(CompositeRows):
         if self.preview_panel.visible == visible:
             return
         self.preview_panel.visible = visible
+        self.preview_divider.set_visible(visible)
         self.filters.disabled = visible
         self.tab_bar.disabled = visible
         self.list.disabled = visible

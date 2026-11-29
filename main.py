@@ -29,7 +29,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.14"
+APP_VERSION = "v1.4.15"
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
 OUTPUT_FILENAME_LABEL = APP_VERSION
@@ -3763,8 +3763,9 @@ def main(page: ft.Page):
         ft.Container(table_header, expand=True)], height=TOOLBAR_HEIGHT, spacing=8)
     result_area = ft.Row([
         ft.Stack([table_area, bom_preview.listing], expand=True, fit=ft.StackFit.EXPAND),
+        bom_preview.divider.control,
         bom_preview.panel,
-    ], expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH)
+    ], expand=True, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH)
 
     layout = ft.Column(
         [

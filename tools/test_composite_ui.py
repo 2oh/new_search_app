@@ -229,11 +229,23 @@ async def exercise(scope, destination):
     await overlay.on_tap(None)
     composite.key_target.focus.assert_awaited_once()
     assert composite.preview_panel.width > min(660, max(370, (scope['page'].width or 1400) * .35))
+    divider = composite.preview_divider
+    assert divider.control.visible
+    panel_width = composite.preview_panel.width
+    divider.control.on_horizontal_drag_start(SimpleNamespace(global_position=SimpleNamespace(x=600)))
+    await divider.control.on_horizontal_drag_end(SimpleNamespace(global_position=SimpleNamespace(x=500)))
+    assert abs(composite.preview_panel.width - (panel_width + 100)) < 0.01, (panel_width, composite.preview_panel.width)
+    assert abs(composite.heading.controls[0].controls[3].width - 108) < 0.01
+    assert composite.image.width == composite.preview_panel.width - 16
+    assert composite.candidate_index == 0
+    divider.adjustment = 0
+    composite.resize_rows()
     composite.tabs.selected_index = 1
     composite.on_tab_change()
     assert composite.preview_panel.visible and composite.tabs.selected_index == 0
     await composite.search()
     assert not composite.preview_panel.visible and composite.active_key is None
+    assert not composite.preview_divider.control.visible
     assert not scope['mode_row'].disabled and not composite.filters.disabled and not composite.list.disabled
     assert not overlay.visible
     composite.key_target.focus.reset_mock()

@@ -6,7 +6,7 @@ import inspect
 import flet as ft
 from app_theme import assy_year_colors
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
-from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_SPACING
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_SPACING, PreviewDivider
 
 PDF_TITLE_WIDTH = 30
 ASSY_NAME_WIDTH = 110
@@ -72,7 +72,8 @@ class CompositeRows:
         self.page.on_keyboard_event = route_key
         self.toolbar_actions.controls.insert(0, self.key_target)
         self.list_host = ft.Container(self.list_panel, expand=True)
-        self.body = ft.Row([self.list_host, self.preview_panel], expand=True, spacing=8,
+        self.preview_divider = PreviewDivider(self.page, self.preview_panel, self.resize_rows, self.focus_navigation, width=8)
+        self.body = ft.Row([self.list_host, self.preview_divider.control, self.preview_panel], expand=True, spacing=0,
             vertical_alignment=ft.CrossAxisAlignment.STRETCH)
         self.tab_bar = ft.TabBar(tabs=[self.result_tab, self.stock_tab,
             self.sheet_stock.results_tab, self.sheet_stock.stock_tab])
@@ -281,6 +282,21 @@ class CompositeRows:
         material_width = 208
         pdf_width = max(224, flexible * 4 / 7 * 0.75)
         right_width = max(0, width - fixed_width - (material_width - 104) - name_width - pdf_width)
+        compact = self.preview_panel.visible
+        panel_width = right_width
+        if compact:
+            # Keep the PDF heading and close button visible as the other columns contract.
+            spare_material = material_width - 64
+            spare_name = name_width - 56
+            spare_pdf = pdf_width - 224
+            panel_width = self.preview_divider.fit(right_width, right_width + spare_material + spare_name + spare_pdf)
+            extra = max(0, panel_width - right_width)
+            material_width -= min(extra, spare_material)
+            name_width -= min(max(0, extra - spare_material), spare_name)
+            pdf_width -= min(max(0, extra - spare_material - spare_name), spare_pdf)
+            reclaimed = max(0, right_width - panel_width)
+            name_width += reclaimed * 0.4
+            pdf_width += reclaimed * 0.6
         self.heading.controls[0].controls[2].width = name_width
         self.heading.controls[0].controls[3].width = material_width
         self.heading.controls[0].controls[4].width = pdf_width
@@ -288,10 +304,9 @@ class CompositeRows:
         self.preview_hint_offset.width = (
             sum(cell.width for cell in core_heading.controls[:4]) + 4 * core_heading.spacing
             + self.heading_box.padding + PDF_TITLE_WIDTH + BUTTON_GAP)
-        self.preview_panel.width = right_width
-        self.image.width = max(0, right_width - 16)
+        self.preview_panel.width = panel_width
+        self.image.width = max(0, panel_width - 16)
         self.layout_candidates()
-        compact = self.preview_panel.visible
         self.heading_assy.visible = not compact
         # Row padding consumes 12px; the external preview does not.
         self.heading_assy.width = max(0, right_width - 12)

@@ -100,20 +100,23 @@ class NormalPreview:
     def set_preview_layout(self):
         width = self.page.width or 1200
         old_panel = max(350, width * .40)
-        # Keep the path and file-name columns equal while reserving room for the
-        # fixed columns, spacing, and margins. At 1200px each gets at least 220px.
+        # Start with equal columns and shorten the path first when widening the preview.
         fixed_width = 263
         panel_limit = max(350, width - fixed_width - 440)
-        panel_width = min(old_panel + max(0, width - old_panel - fixed_width) * .10,
-                          panel_limit)
+        default_width = min(old_panel + max(0, width - old_panel - fixed_width) * .10,
+                            panel_limit)
+        min_path, min_name = 76, 220
+        panel_width = self.preview_divider.fit(default_width, width - fixed_width - min_path - min_name)
         self.preview_panel.width = panel_width
-        path_width = max(0, (width - panel_width - fixed_width) / 2)
+        remaining = max(0, width - panel_width - fixed_width)
+        name_width = max(remaining / 2, min(min_name, max(0, remaining - min_path)))
+        path_width = remaining - name_width
         self.preview_hint_offset.width = (HEADING_PADDING + ROW_NUMBER_WIDTH + 2 * COLUMN_GAP
                                           + path_width + FILE_NAME_TITLE_WIDTH + BUTTON_GAP)
         for cell in self.preview_path_cells:
             cell.width = path_width
         for cell in self.preview_name_cells:
-            cell.width = path_width
+            cell.width = name_width
 
     def build_preview_rows(self, items):
         self.preview_rows, self.preview_paths = [], []
@@ -185,6 +188,7 @@ class NormalPreview:
         self.close_folder_filter()
         self.build_preview_rows(items)
         self.preview_panel.visible = self.preview_hint.visible = True
+        self.preview_divider.set_visible(True)
         self.preview_target.visible = True
         self.preview_button.content = HIDE_PREVIEW
         self.stack_preview_button.content = HIDE_PREVIEW
@@ -204,6 +208,7 @@ class NormalPreview:
             return
         self.key_repeat.stop()
         self.preview_panel.visible = self.preview_hint.visible = False
+        self.preview_divider.set_visible(False)
         self.preview_target.visible = self.preview_focused = False
         self.preview_button.content = SHOW_PREVIEW
         self.stack_preview_button.content = SHOW_PREVIEW

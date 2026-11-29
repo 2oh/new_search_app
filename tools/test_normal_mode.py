@@ -422,6 +422,22 @@ async def run(root):
                     + sum(cell.width for cell in heading.controls[:2])
                     + file_name_header.controls[0].width + file_name_header.spacing)
                 assert normal.preview_panel.width <= 1200 - 263 - 440
+                divider = normal.preview_divider
+                assert divider.control.visible
+                before_drag = normal.preview_panel.width
+                divider.control.on_horizontal_drag_start(SimpleNamespace(global_position=SimpleNamespace(x=600)))
+                divider.control.on_horizontal_drag_update(SimpleNamespace(global_position=SimpleNamespace(x=530)))
+                assert normal.preview_panel.width == before_drag + 70
+                assert normal.preview_heading.controls[2].width >= 220
+                await divider.control.on_horizontal_drag_end(SimpleNamespace(global_position=SimpleNamespace(x=470)))
+                assert normal.preview_panel.width == before_drag + 130
+                assert divider.drag_start is None
+                normal.close_preview()
+                assert not divider.control.visible
+                await normal.toggle_preview()
+                assert normal.preview_panel.width == before_drag + 130
+                divider.adjustment = 0
+                normal.set_preview_layout()
                 assert normal.preview_heading.controls[1].width == normal.preview_heading.controls[2].width == 220
                 page.width = 1700
                 normal.set_preview_layout()
@@ -446,6 +462,7 @@ async def run(root):
                 assert normal.items == selected
                 await page.on_keyboard_event(SimpleNamespace(key='Escape'))
                 assert not normal.preview_panel.visible and not normal.preview_listing.visible and normal.tab_content.visible
+                assert not normal.preview_divider.control.visible
                 assert normal.stock_actions.visible and not normal.result_actions.visible
                 assert not normal.preview_target.visible and not normal.preview_focused
                 assert not normal.preview_close_button.visible
