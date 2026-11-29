@@ -40,6 +40,25 @@ def metadata(path):
         return info
 
 
+def read_assy_aliases(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assy_aliases'").fetchone():
+        return {}
+    aliases = {}
+    for original, display in db.execute('SELECT original_name,display_name FROM assy_aliases'):
+        if (not isinstance(original, str) or not original.strip() or original in aliases
+                or not isinstance(display, str) or not display.strip()):
+            raise ValueError('ASSY名対応表の内容が不正です')
+        aliases[original] = display
+    return aliases
+
+
+def load_assy_aliases(database):
+    if not Path(database).is_file():
+        return {}
+    with connect(database, True) as db:
+        return read_assy_aliases(db)
+
+
 def validate(path):
     info = metadata(path)
     if not Path(info.get('root', '')).is_absolute():
@@ -49,6 +68,7 @@ def validate(path):
         if db.execute('PRAGMA quick_check').fetchone()[0] != 'ok' or db.execute('PRAGMA foreign_key_check').fetchone():
             raise ValueError('構成部品表DBの整合性エラー')
         db.execute('SELECT material,search_text FROM parts LIMIT 0')
+        read_assy_aliases(db)
         for row in db.execute('SELECT path FROM workbooks'):
             relative = Path(row[0])
             if relative.is_absolute() or relative.drive or '..' in relative.parts or not row[0]:
@@ -99,6 +119,7 @@ class Catalog:
     def __init__(self, database, rules=DEFAULT_RULES):
         self.info = metadata(database)
         with connect(database, True) as db:
+            self.assy_aliases = read_assy_aliases(db)
             self.rows = [dict(row) for row in db.execute('''
                 SELECT p.*,s.name AS sheet,w.path,w.folder,w.name AS filename,w.mtime,w.size
                 FROM parts p JOIN sheets s ON s.id=p.sheet_id JOIN workbooks w ON w.id=s.workbook_id
@@ -128,6 +149,9 @@ class Catalog:
             for alias in aliases:
                 if alias and alias != source_material:
                     row['search_text'] += '\0' + normalized(alias)
+            row['assy'] = self.assy_aliases.get(row['sheet'], row['sheet'])
+            if row['assy'] != row['sheet']:
+                row['search_text'] += '\0' + normalized(row['assy'])
             match = re.match(r'([0-9]{4})(?![0-9])', row['filename'])
             row['product_id'] = match[1] if match else ''
             row['key'] = part_key(identifier, material, row['path'], row['sheet'], row['row_number'])
@@ -139,7 +163,7 @@ class Catalog:
         self.names = {key: min(options, key=lambda name: (-len(options[name]), normalized(name), name))
                       for key, options in names.items()}
         self.folders = sorted({r['folder'] for r in self.rows})
-        self.sheets = sorted({r['sheet'] for r in self.rows})
+        self.sheets = sorted({r['assy'] for r in self.rows})
 
     def matching_rows(self, *, contains='', excludes='', folders=(), sheets=(), ids='', start='', end='',
                       progress=None, progress_label='明細検索・部品集約'):
@@ -158,7 +182,7 @@ class Catalog:
                 continue
             if folders and not any(row['folder'] == f or row['folder'].replace('\\', '/').startswith(f.replace('\\', '/').rstrip('/') + '/') for f in folders):
                 continue
-            if sheets and row['sheet'] not in sheets or ids and row['product_id'] not in ids:
+            if sheets and row['assy'] not in sheets or ids and row['product_id'] not in ids:
                 continue
             if begin is not None and row['mtime'] < begin or finish is not None and row['mtime'] >= finish:
                 continue

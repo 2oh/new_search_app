@@ -121,6 +121,23 @@ class CompositeTests(unittest.TestCase):
         stock.save(path, [merged])
         self.assertEqual(stock.load(path), [merged])
 
+    def test_assy_aliases_filter_without_renaming_original_sheets(self):
+        self.assertIn('ASSY2', self.catalog.sheets)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('CREATE TABLE assy_aliases(original_name TEXT PRIMARY KEY, display_name TEXT NOT NULL)')
+            db.executemany('INSERT INTO assy_aliases VALUES(?,?)',
+                           [('架台', '台枠'), ('ASSY2', '台枠'), ('台枠', '別名')])
+        model = catalog.Catalog(self.database)
+        self.assertIn('台枠', model.sheets)
+        self.assertIn('補助', model.sheets)
+        self.assertNotIn('ASSY2', model.sheets)
+        self.assertNotIn('別名', model.sheets)
+        filtered = model.search(sheets=['台枠'])
+        self.assertEqual({occ['sheet'] for group in filtered for occ in group['occurrences']}, {'架台', 'ASSY2'})
+        self.assertEqual(model.search(contains='台枠'), filtered)
+        self.assertTrue(model.search(contains='ASSY2'))
+        self.assertEqual({row['sheet'] for row in model.search_sheets(sheets=['台枠'])}, {'架台', 'ASSY2'})
+
     def test_sync_keeps_previous_on_failure(self):
         folder = self.root/'publish'
         folder.mkdir()

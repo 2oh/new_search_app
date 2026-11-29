@@ -6,6 +6,7 @@ from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 from time import perf_counter
 import uuid
 from sheet_stock import sheet_key, source_path
@@ -102,9 +103,9 @@ def _export_sheets(items, folder, report, log, token):
     folder = Path(folder).resolve()
     folder.mkdir(parents=True,exist_ok=True)
     output = folder/f'構成部品表検索_{datetime.now():%Y%m%d_%H%M%S}_{token}.xlsx'
-    temporary = folder/f'.export-{token}.xlsx'
     pythoncom.CoInitialize()
     app = target = None
+    staging = None
     sources = {}
     try:
         report('Excelを起動しています…')
@@ -169,6 +170,10 @@ def _export_sheets(items, folder, report, log, token):
             check_sources(items)
         report('Excelファイルを保存しています…')
         with timed_step(log, 'save_workbook'):
+            # Keep Excel's intermediate files out of the output listing while
+            # allowing publication by rename on the same filesystem.
+            staging = TemporaryDirectory(prefix='.sheet-export-', dir=folder)
+            temporary = Path(staging.name) / 'workbook.xlsx'
             target.SaveAs(str(temporary),FileFormat=51)
         with timed_step(log, 'close_output_workbook'):
             target.Close(SaveChanges=False)
@@ -210,4 +215,5 @@ def _export_sheets(items, folder, report, log, token):
                 app = None
         with timed_step(log, 'uninitialize_com'):
             pythoncom.CoUninitialize()
-        temporary.unlink(missing_ok=True)
+        if staging is not None:
+            staging.cleanup()

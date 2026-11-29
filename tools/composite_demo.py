@@ -1,8 +1,10 @@
 """Launch an isolated sample: no real config, stock, published DB or local DB changes."""
 import argparse
+from contextlib import closing
 import os
 from pathlib import Path
 import sys
+import sqlite3
 import tempfile
 import uuid
 import json
@@ -20,6 +22,9 @@ def prepare(destination):
     publication.mkdir()
     source = destination/'bom.sqlite'
     create(source, destination/'構成部品表', material_examples=True)
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute('CREATE TABLE assy_aliases(original_name TEXT PRIMARY KEY, display_name TEXT NOT NULL)')
+        db.executemany('INSERT INTO assy_aliases VALUES(?,?)', [('架台', '台枠'), ('ASSY2', '台枠')])
     pdfs = destination/'PDF'
     pdfs.mkdir()
     expand_demo(source, destination/'構成部品表', pdfs)

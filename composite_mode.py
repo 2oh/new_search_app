@@ -35,6 +35,11 @@ class CompositeMode(CompositeRows):
         self.stock_path = Path(stock_path)
         self.results, self.selection, self.items = [], set(), []
         self.catalog = None
+        try:
+            self.assy_aliases = catalog.load_assy_aliases(self.database)
+        except Exception:
+            # Keep the mode available if the local DB has to be acquired again.
+            self.assy_aliases = {}
         self.load_error = ''
         try:
             self.items = stock.load(self.stock_path)
@@ -116,18 +121,26 @@ class CompositeMode(CompositeRows):
     async def sync_index(self, folder):
         try:
             changed = await asyncio.to_thread(catalog.sync, folder, self.database)
-            self.refresh_index_label()
-            if changed:
-                self.catalog = None
-                self.results, self.selection = [], set()
-                self.sheet_stock.replace_results([])
-                self.clear_preview()
-            status = '構成部品表の最新データを取得しました' if changed else '配信済みの最新版と一致'
         except Exception as exc:
             self.refresh_index_label()
             status = f'構成部品表の取得失敗（既存DBは保持）：{exc}'
             self.index_label.value += ' / 取得失敗'
             self.index_label.tooltip = status
+        else:
+            self.refresh_index_label()
+            status = '構成部品表の最新データを取得しました' if changed else '配信済みの最新版と一致'
+            if changed:
+                self.catalog = None
+                self.results, self.selection = [], set()
+                self.sheet_stock.replace_results([])
+                self.clear_preview()
+                try:
+                    aliases = await asyncio.to_thread(catalog.load_assy_aliases, self.database)
+                except Exception as exc:
+                    status += f'（ASSY名対応表を検索時に再読込します：{exc}）'
+                else:
+                    if self.replace_assy_aliases(aliases):
+                        status += '（対象ASSYの選択を解除しました）'
         self.sync_status.value = status
         self.sync_status.tooltip = status
         self.render()
@@ -152,7 +165,20 @@ class CompositeMode(CompositeRows):
     async def ensure_catalog(self):
         if self.catalog is None:
             self.catalog = await asyncio.to_thread(catalog.Catalog, self.database, self.rules)
+            if self.catalog.assy_aliases != self.assy_aliases:
+                self.replace_assy_aliases(self.catalog.assy_aliases)
+                self.render()
         return self.catalog
+
+    def replace_assy_aliases(self, aliases):
+        if aliases == self.assy_aliases:
+            return False
+        self.assy_aliases = aliases
+        cleared = bool(self.sheets)
+        self.sheets.clear()
+        self.refresh_filter_labels()
+        self.row_cache.clear()
+        return cleared
 
     async def choose_folders(self, event=None):
         await self.choose('folders', '対象種別', self.folder_button)

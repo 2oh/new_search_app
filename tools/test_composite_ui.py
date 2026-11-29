@@ -138,6 +138,18 @@ async def exercise(scope, destination):
     with patch.object(composite, 'open_occurrence', new_callable=AsyncMock) as opened:
         await labels[1].on_click(None)
         assert opened.call_args.args[0]['path']==different['path']
+    converted = dict(different, sheet='ASSY2')
+    composite.replace_assy_aliases({original['sheet']: '台枠', 'ASSY2': '台枠'})
+    assy, _ = composite.assy_cell(dict(group, occurrences=[original, converted]), True)
+    section, = assy.content.controls
+    assert section.content.controls[0].value == '台枠'
+    labels = section.content.controls[1].controls[0].controls
+    assert labels[1].tooltip.endswith('元シート名：ASSY2')
+    with patch.object(composite, 'open_occurrence', new_callable=AsyncMock) as opened:
+        await labels[1].on_click(None)
+        assert opened.call_args.args[0]['sheet'] == 'ASSY2'
+    composite.replace_assy_aliases({})
+    composite.render()
     from app_theme import assy_year_colors
     years = ['2602', '2501', '2601']
     sample_occurrences = [dict(original, path=str(destination/f'{year}.xlsx'), product_id=year)
@@ -192,6 +204,10 @@ async def exercise(scope, destination):
         attach.assert_not_called()
     sheets = composite.sheet_stock
     assert [(row['sheet'], row['hits']) for row in sheets.results] == [('ASSY2', 3)]
+    sheet_heading = sheets.heading.content.controls[3]
+    sheet_link = sheets.list.controls[0].content.controls[3].content
+    assert sheet_heading.alignment == ft.Alignment.CENTER_LEFT
+    assert sheet_link.style.alignment == ft.Alignment.CENTER_LEFT
     assert sheets.results_tab.label == 'シート検索結果（1）'
     assert composite.result_tab.label == f'部品検索結果（{len(original_results)}）'
     assert composite.results == original_results and composite.items == original_parts
@@ -206,6 +222,7 @@ async def exercise(scope, destination):
     composite.tabs.selected_index = 3
     composite.on_tab_change()
     assert sheets.in_stock and sheets.export_button.visible
+    assert sheets.list.controls[0].content.controls[3].content.style.alignment == sheet_link.style.alignment
     sheets.select_all(False)
     assert not sheets.items[0]['selected']
     sheets.select_all(True)

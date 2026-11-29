@@ -1,5 +1,6 @@
 """Windows integration test with a dedicated instance of Microsoft Excel."""
 import hashlib
+from shutil import copy2
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -86,7 +87,18 @@ def main():
         assert load(path) == items
         messages = []
         log_path = root/'sheet_export.log'
-        with patch.object(sheet_export, 'stamp', wraps=sheet_export.stamp) as stat:
+        rename = sheet_export.os.rename
+
+        def publish_with_reappearing_temporary(temporary, output):
+            assert temporary.parent.parent == output.parent
+            rename(temporary, output)
+            # Simulate a sync client restoring a second copy of the workbook.
+            copy2(output, temporary.with_name('workbook (同期コピー).xlsx'))
+
+        with (
+            patch.object(sheet_export, 'stamp', wraps=sheet_export.stamp) as stat,
+            patch.object(sheet_export.os, 'rename', side_effect=publish_with_reappearing_temporary),
+        ):
             target = export_sheets(items, root, messages.append, log_path=log_path)
             assert stat.call_count == 2
         assert messages[0] == '元Excelの更新情報を確認しています…'
@@ -115,7 +127,7 @@ def main():
             raise AssertionError('更新済みの元データを拒否しなかった')
         assert 'check_sources failed elapsed=' in log_path.read_text(encoding='utf-8')
         assert list(root.glob('構成部品表検索_*.xlsx')) == [target]
-        assert not list(root.glob('.export-*.xlsx'))
+        assert set(root.iterdir()) == {source, path, log_path, target}
     print('PASS: App C names, progress, diagnostics, one stat per workbook and pass, whole sheets, order, zoom 70%, A1, freeze panes, stale rejection')
 
 

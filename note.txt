@@ -7470,6 +7470,93 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 今回の範囲ではDBの再作成やバッチEXEの交換は不要。
 
 
+【v1.4.17 ASSY名の表記統一】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.17
+git status -sb
+
+切替後に連絡する。原本への反映後、次の起動確認に進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+・複合で「対象ASSY」を開き、サンプルの「台枠」が選択肢に出ることを確認する。
+・「台枠」を選んで「材料表記テスト」を検索する。「SUS301L t3.0#600」の使用ASSYが「台枠」にまとまり、車番0001と1002の各リンクで元のExcelシートが開くことを確認する。
+・「シート検索結果」では、元シート名の「架台」「ASSY2」が別々に残ることを確認する。シート出力も元シートの単位で行う。
+・「シート検索結果」と「シートストック」で、シート名の表示が見出しと左揃えになっていることを確認する。
+・シートをストックに入れてExcel出力し、PDF出力先フォルダの直下に完成したExcelが1件だけ増えることを確認する。修正前に残った .export-*.xlsx は以前の一時ファイル。
+・現地では、構成部品表DBの配信先に出力する「ASSY名一覧.xlsx」を見て、同じ意味と判断した元シート名だけを「assy_name_map.csv」に登録する。DB公開後に「最新データ取得」で反映する。
+
+& 'C:\dev\new_search_app\Scripts\python.exe' -B -m unittest discover -s tests -p test_composite.py
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/test_composite_ui.py
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/test_sheet_export.py
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+
+設定・ストック・DB・ログ・キャッシュ等がコミット対象に入らないことを確認。note.txt に変更がある場合は、今回のコミットに含める内容かを確認する。
+
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-status
+
+対象外のファイルがステージされていたら、git restore --staged -- <ファイル> でそのファイルをステージから外し、対象を再確認する。
+
+git commit -m "feat: support verified ASSY name aliases"
+git push -u origin codex/ui-v1.4.17
+
+【4．main統合・タグ】
+git status -sb
+
+作業ツリーがクリーンであることを確認して実行。
+
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.17
+git push origin main
+git tag --list v1.4.17
+git ls-remote --tags origin refs/tags/v1.4.17
+
+リモートの確認コマンドが成功し、ローカル・リモートの両方にタグがない場合に実行。
+
+git tag -a v1.4.17 -m "Release v1.4.17"
+git push origin v1.4.17
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行。
+
+$selftestDir = Join-Path $PWD ('work\v1417-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.17).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.17を確認。
+
+【6．現地へ持っていくもの】
+・原本フォルダの dist\図面PDF検索結合ツール (v1.4.17).exe
+・原本フォルダの COMPOSITE_SETUP.md と RELEASE_NOTES.txt
+
+旧EXEを保管してから配置する。現地の config.json、normal_stack.json、part_stock.json、sheet_stock.json は現地のものを使う。
+現地で新しい統一名を使う場合は、構成部品表DB作成バッチ側も対応版へ更新する。検証済みのバッチEXEは次にある。
+C:\Users\shini\Documents\ChatGPT\構成部品表関連処理\parts_name_search\dist\assy-batch-20261129-184717\parts_name_ingest_v0.1.4.exe
+
+既存バッチEXEを控えてから対応版を同名で配置し、従来の設定と起動用CMDを使う。バッチで出力した「ASSY名一覧.xlsx」を見て、必要に応じて配信先に「assy_name_map.csv」を作る。次回の通常バッチで反映される。再ビルドと配置の手順は parts_name_search\README.md の「更新バッチだけを作成して確認する」を参照する。
+
+
+
+
 
 3. **Fletを更新**
 

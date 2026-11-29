@@ -210,7 +210,8 @@ class CompositeRows:
             if source in seen:
                 continue
             seen.add(source)
-            sheets.setdefault(occurrence['sheet'], []).append(occurrence)
+            original = occurrence['sheet']
+            sheets.setdefault(self.assy_aliases.get(original, original), []).append(occurrence)
         entries = list(sheets.items())
         controls, height = [], 0
         columns = self.assy_columns
@@ -230,7 +231,7 @@ class CompositeRows:
                     alignment=ft.Alignment.CENTER_LEFT,
                     bgcolor=background,
                     border_radius=4, ink=True, on_click=launch,
-                    tooltip=self.occurrence_tooltip(occurrence)))
+                    tooltip=self.occurrence_tooltip(occurrence, sheet)))
             lines = [ft.Row(labels[i:i+columns], spacing=ASSY_LABEL_GAP, height=ASSY_LINE_HEIGHT,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER) for i in range(0,len(labels),columns)]
             line_height = len(lines) * ASSY_LINE_HEIGHT + 1
@@ -246,14 +247,17 @@ class CompositeRows:
         return ft.Container(ft.Column(controls, spacing=0)), height
 
     @staticmethod
-    def occurrence_tooltip(occurrence):
+    def occurrence_tooltip(occurrence, display_sheet=None):
         stamp = occurrence.get('mtime')
         try:
             updated = datetime.fromtimestamp(stamp / 1_000_000_000).strftime('%Y-%m-%d %H:%M:%S') if stamp is not None else '未記録'
         except (TypeError, ValueError, OSError, OverflowError):
             updated = '未記録'
         excel_path = Path(occurrence['path'])
-        return f"構成部品表パス：{excel_path.parent.name}\nファイル名：{excel_path.name}\n更新日時：{updated}"
+        tooltip = f"構成部品表パス：{excel_path.parent.name}\nファイル名：{excel_path.name}\n更新日時：{updated}"
+        if display_sheet is not None and display_sheet != occurrence['sheet']:
+            tooltip += f"\n元シート名：{occurrence['sheet']}"
+        return tooltip
 
     def expand_row(self, key):
         if self.normal.busy():

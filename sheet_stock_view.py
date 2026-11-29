@@ -66,7 +66,7 @@ class SheetStockView:
     @staticmethod
     def columns(controls):
         return ft.Row([ft.Container(control, width=width, expand=expand,
-            alignment=ft.Alignment.CENTER if index == 5 else None)
+            alignment={3: ft.Alignment.CENTER_LEFT, 5: ft.Alignment.CENTER}.get(index))
             for index, (control, width, expand) in enumerate(
                 zip(controls, (44, None, None, 154, 110, 72, 70), (None, 3, 3, None, None, None, None)))], spacing=8)
 
@@ -119,7 +119,8 @@ class SheetStockView:
                     tooltip=str(path.parent)),
             ft.Text(path.name, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, tooltip=str(path)),
             ft.TextButton(ft.Text(item['sheet'], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                          style=ft.ButtonStyle(padding=0), on_click=launch, tooltip=f'{path}\n{item["sheet"]}'),
+                          style=ft.ButtonStyle(padding=0, alignment=ft.Alignment.CENTER_LEFT),
+                          on_click=launch, tooltip=f'{path}\n{item["sheet"]}'),
             ft.Text(updated, size=12), check, suffix]), padding=6,
             border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)))
 
