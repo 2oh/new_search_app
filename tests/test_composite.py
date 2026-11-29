@@ -1,6 +1,8 @@
+from contextlib import closing
 from copy import deepcopy
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -76,6 +78,48 @@ class CompositeTests(unittest.TestCase):
         self.assertEqual(previous, target.read_bytes())
         self.assertFalse(list(self.root.glob('.parts-*')))
         self.assertEqual(stock.add(items, groups)[0]['name'], groups[0]['name'])
+
+    def test_material_grouping_formats_spaces_and_fullwidth_alnum(self):
+        examples = (
+            'SUS301L t3.0 #600', 'ＳＵＳ３０１Ｌ　ｔ３.０\t#６００', 'SUS', 'S45C φ20', 'S45C 20',
+        )
+        with closing(sqlite3.connect(self.database)) as db, db:
+            for part_id, material in enumerate(examples, 1):
+                db.execute('UPDATE parts SET pg=?, material=?, search_text=? WHERE id=?',
+                           ('U810001', material, catalog.normalized(material), part_id))
+        original = self.database.read_bytes()
+        model = catalog.Catalog(self.database)
+        groups = [group for group in model.search() if group['identifier'] == 'U810001']
+        self.assertEqual({group['material'] for group in groups},
+                         {'SUS301L t3.0#600', 'SUS', 'S45C φ20', 'S45C20'})
+        compact_match, = model.search(contains='SUS301Lt3.0#600')
+        self.assertEqual(len(compact_match['occurrences']), 2)
+        spaced_match, = model.search(contains='"SUS301L t3.0 #600"')
+        self.assertEqual(len(spaced_match['occurrences']), 1)
+        self.assertEqual(model.search(contains='"SUS301L t3.0#600"'), [compact_match])
+        self.assertFalse(any(group['material'] == 'SUS301L t3.0#600'
+                             for group in model.search(excludes='SUS301Lt3.0#600')))
+        self.assertEqual(self.database.read_bytes(), original)
+
+    def test_load_legacy_stock_merges_space_variants(self):
+        samples = [next(group for group in self.catalog.search(ids=vehicle, contains='SS400')
+                        if group['identifier'] == 'U123') for vehicle in ('0001', '1002')]
+        rows = []
+        for index, (sample, material) in enumerate(zip(samples, ('SUS301Lt3.0', 'ＳＵＳ３０１Ｌ　ｔ３.０'))):
+            rows.append(dict(sample, key=json.dumps([sample['identifier'], material], ensure_ascii=False),
+                             material=material, selected=bool(index), pdfs=[str(self.root/f'{index}.pdf')]))
+        path = self.root/'legacy_stock.json'
+        stock.save(path, rows)
+        original = path.read_bytes()
+        merged, = stock.load(path)
+        self.assertEqual(merged['material'], 'SUS301L t3.0')
+        self.assertEqual(json.loads(merged['key']), ['U123', 'SUS301L t3.0'])
+        self.assertTrue(merged['selected'])
+        self.assertEqual({item['product_id'] for item in merged['occurrences']}, {'0001', '1002'})
+        self.assertEqual(merged['pdfs'], rows[0]['pdfs'] + rows[1]['pdfs'])
+        self.assertEqual(path.read_bytes(), original)
+        stock.save(path, [merged])
+        self.assertEqual(stock.load(path), [merged])
 
     def test_sync_keeps_previous_on_failure(self):
         folder = self.root/'publish'

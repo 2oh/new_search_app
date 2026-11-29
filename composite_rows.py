@@ -12,6 +12,7 @@ PDF_TITLE_WIDTH = 30
 ASSY_NAME_WIDTH = 110
 ASSY_LABEL_WIDTH = 48
 ASSY_LABEL_GAP = 4
+ASSY_LINE_HEIGHT = 34
 
 
 class CompositeRows:
@@ -192,13 +193,14 @@ class CompositeRows:
             ft.Container(text(group['material'] or '未記載'), padding=ft.Padding.symmetric(vertical=6)),
             ft.Container(ft.Column(pdf_controls, spacing=0), padding=ft.Padding.only(top=6)),
             ft.Column(actions, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER)])
-        row = ft.Container(ft.Row([core, assy], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
+        padded_core = ft.Container(core, expand=True, padding=ft.Padding.only(top=6))
+        row = ft.Container(ft.Row([padded_core, assy], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
             # Rebuilt keyed controls are reconciled as frozen by Flet 1.0.1.
             # Rows use object identity; scrolling already uses pixel offsets.
-            padding=6,
+            padding=ft.Padding(left=6, top=0, right=6, bottom=6),
             border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)))
         return dict(row=row, core=core, number=number_label, check=checkbox, assy=assy,
-            base_height=max(72,pdf_height+18), assy_height=assy_height+18)
+            base_height=max(72,pdf_height+18), assy_height=assy_height+7)
 
     def assy_cell(self, group, expanded):
         sheets = OrderedDict()
@@ -224,22 +226,24 @@ class CompositeRows:
                 background, foreground = assy_year_colors(vehicle_id, self.page.theme_mode)
                 labels.append(ft.Container(ft.Text(label, size=13, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
                     color=foreground),
-                    width=ASSY_LABEL_WIDTH, height=26, padding=4,
+                    width=ASSY_LABEL_WIDTH, height=26, padding=ft.Padding.symmetric(horizontal=4),
+                    alignment=ft.Alignment.CENTER_LEFT,
                     bgcolor=background,
                     border_radius=4, ink=True, on_click=launch,
                     tooltip=self.occurrence_tooltip(occurrence)))
-            lines = [ft.Row(labels[i:i+columns], spacing=ASSY_LABEL_GAP) for i in range(0,len(labels),columns)]
-            line_height = max(1,len(lines))*28+4
+            lines = [ft.Row(labels[i:i+columns], spacing=ASSY_LABEL_GAP, height=ASSY_LINE_HEIGHT,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER) for i in range(0,len(labels),columns)]
+            line_height = len(lines) * ASSY_LINE_HEIGHT + 1
             controls.append(ft.Container(ft.Row([ft.Text(sheet, size=13, width=ASSY_NAME_WIDTH, max_lines=2,
-                overflow=ft.TextOverflow.ELLIPSIS, tooltip=sheet), ft.Column(lines, spacing=2)], spacing=6,
-                vertical_alignment=ft.CrossAxisAlignment.START), height=line_height,
+                overflow=ft.TextOverflow.ELLIPSIS, tooltip=sheet), ft.Column(lines, spacing=0)], spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER), height=line_height,
                 border=ft.Border(bottom=ft.BorderSide(1,ft.Colors.OUTLINE_VARIANT))))
             height += line_height
         if hidden:
             controls.append(ft.TextButton('折りたたむ' if expanded else f'… 使用ASSYをすべて表示（{len(seen)}件）',
                 height=28, on_click=lambda e:self.expand_row(group['key'])))
             height += 28
-        return ft.Container(ft.Column(controls, spacing=0), padding=ft.Padding.only(top=6)), height
+        return ft.Container(ft.Column(controls, spacing=0)), height
 
     @staticmethod
     def occurrence_tooltip(occurrence):
@@ -324,7 +328,7 @@ class CompositeRows:
             if reflow_assy:
                 assy, height = self.assy_cell(group, group['key'] in self.expanded_keys)
                 cached['assy'].content = assy.content
-                cached['assy_height'] = height + 18
+                cached['assy_height'] = height + 7
             cached['assy'].visible = not compact
             cached['assy'].width = self.heading_assy.width
             # Keep the same heights on toggle so scroll position remains stable.

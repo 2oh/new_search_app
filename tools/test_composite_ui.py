@@ -161,6 +161,20 @@ async def exercise(scope, destination):
         assert assy_year_colors('2602', ft.ThemeMode.DARK) != assy_year_colors('2602', ft.ThemeMode.LIGHT)
     scope['theme_picker'].value = 'dark'
     scope['change_theme'](None)
+    columns = composite.assy_columns
+    composite.assy_columns = 2
+    extra_assy = dict(sample_occurrences[0], sheet='別ASSY')
+    wrapped, _ = composite.assy_cell(dict(group, occurrences=[*sample_occurrences, extra_assy]), True)
+    assert wrapped.padding is None
+    part_row = composite.row_cache[group['key']]['row']
+    assert part_row.padding.top == 0
+    assert part_row.content.controls[0].padding.top == 6
+    first_assy, second_assy = wrapped.content.controls[:2]
+    lines = [*first_assy.content.controls[1].controls, *second_assy.content.controls[1].controls]
+    assert [line.height for line in lines] == [34, 34, 34]
+    assert first_assy.content.vertical_alignment == second_assy.content.vertical_alignment == ft.CrossAxisAlignment.CENTER
+    assert all(label.height == 26 for line in lines for label in line.controls)
+    composite.assy_columns = columns
     composite.ids.value = '1002'
     composite.query.value = '取付金具'
     await composite.search()

@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from composite_catalog import normalized
 
 
-def create(database, root):
+def create(database, root, *, material_examples=False):
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(database)) as db, db:
@@ -27,6 +27,12 @@ def create(database, root):
             ('1003_製品.xlsx', 'タイプB', '架台', [('','U123','ブラケット','SS400'), ('=FORMULA','','=表示名','材料'), ('','','番号なしB','')]),
             ('番号なし.xlsx', 'タイプA', '補助', [('','P900','補助','SS400')]),
         ]
+        if material_examples:
+            for record, values in zip(records, (
+                    ('SUS301L t3.0 #600', 'SUS', 'S45C φ20'),
+                    ('ＳＵＳ３０１Ｌ　ｔ３.０　#６００', 'S45C 20'),
+            )):
+                record[3].extend(('', 'U810001', '材料表記テスト', material) for material in values)
         for wid, (filename, folder, sheet, rows) in enumerate(records, 1):
             relative = str(Path(folder) / filename)
             stamp = int(datetime(2026, 11, 10 + wid, 12).timestamp() * 1e9)

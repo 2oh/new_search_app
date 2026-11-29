@@ -7390,6 +7390,85 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 
 
 
+【v1.4.16 複合の材料表記】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.16
+git status -sb
+
+切替後に連絡する。原本への反映後、次の起動確認に進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+・複合で「含む文字列」に「材料表記テスト」を入れて検索する。
+・同じ品番／PGの「SUS301L t3.0 #600」と「SUS301L　t3.0　#600」が「SUS301Lt3.0#600」の1部品にまとまり、双方の使用ASSYが出ることを確認する。
+・「SUS」だけの明細と、丸鋼の「φ」の有無で異なる明細が区別されることを確認する。
+・「SUS301Lt3.0#600」でも、空白入りの「"SUS301L t3.0 #600"」でも検索できることを確認する。引用符つきの空白入り検索は、元の記載への一致を確認する。
+・既存の部品ストックでは、同じ品番／PGで材料の空白だけが違う行を読み込み時にまとめる。自動テストで使用ASSY、PDF候補、選択状態の引き継ぎを確認する。
+
+& 'C:\dev\new_search_app\Scripts\python.exe' -B -m unittest discover -s tests -p test_composite.py
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/test_composite_ui.py
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+
+設定・ストック・DB・ログ・キャッシュ等がコミット対象に入らないことを確認。note.txt に変更がある場合は、今回のコミットに含める内容かを確認する。
+
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-status
+
+対象外のファイルがステージされていたら、git restore --staged -- <ファイル> でそのファイルをステージから外し、対象を再確認する。
+
+git commit -m "fix: group composite materials by removing whitespace"
+git push -u origin codex/ui-v1.4.16
+
+【4．main統合・タグ】
+git status -sb
+
+作業ツリーがクリーンであることを確認して実行。
+
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.16
+git push origin main
+git tag --list v1.4.16
+git ls-remote --tags origin refs/tags/v1.4.16
+
+リモートの確認コマンドが成功し、ローカル・リモートの両方にタグがない場合に実行。
+
+git tag -a v1.4.16 -m "Release v1.4.16"
+git push origin v1.4.16
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行。
+
+$selftestDir = Join-Path $PWD ('work\v1416-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.16).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.16を確認。
+
+【6．現地へ持っていくもの】
+・原本フォルダの dist\図面PDF検索結合ツール (v1.4.16).exe
+・原本フォルダの COMPOSITE_SETUP.md と RELEASE_NOTES.txt
+
+旧EXEを保管してから配置する。現地の config.json、normal_stack.json、part_stock.json、sheet_stock.json は現地のものを使う。
+今回の範囲ではDBの再作成やバッチEXEの交換は不要。
+
 
 
 3. **Fletを更新**

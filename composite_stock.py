@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from normal_search import path_key
+from part_rules import compact_material, display_material, part_key
 from pdf_catalog import save_json
 
 
@@ -37,11 +38,40 @@ def load(path):
     data = json.loads(Path(path).read_text(encoding='utf-8'))
     if not isinstance(data, dict) or data.get('version') != 1:
         raise ValueError('部品ストックのバージョンが不正です')
-    return validate(data.get('items'))
+    by_key = {}
+    for item in validate(data.get('items')):
+        item['material'] = display_material(compact_material(item['material']))
+        if item['identifier']:
+            item['key'] = part_key(item['identifier'], item['material'])
+        existing = by_key.setdefault(item['key'], item)
+        if existing is not item:
+            existing['selected'] = existing['selected'] or item['selected']
+            merge_references(existing, item)
+    return list(by_key.values())
 
 
 def save(path, items):
     save_json(path, {'version': 1, 'items': validate(items)})
+
+
+def merge_references(item, group):
+    for occurrence in group['occurrences']:
+        # Older stock entries lack mtime. Adding the same source again
+        # fills in its snapshot date without creating a duplicate.
+        identity = {k:v for k,v in occurrence.items() if k != 'mtime'}
+        existing = next((o for o in item['occurrences']
+            if {k:v for k,v in o.items() if k != 'mtime'} == identity), None)
+        if existing is None:
+            item['occurrences'].append(deepcopy(occurrence))
+        elif 'mtime' in occurrence:
+            existing['mtime'] = occurrence['mtime']
+    paths = {path_key(p) for p in item['pdfs']}
+    for path in group['pdfs']:
+        if path_key(path) not in paths:
+            item['pdfs'].append(path)
+            paths.add(path_key(path))
+    if item['pdfs']:
+        item['pdf_status'] = f"{len(item['pdfs'])}件"
 
 
 def add(items, groups):
@@ -56,20 +86,6 @@ def add(items, groups):
         else:
             item = by_key[group['key']]
             item['name'], item['selected'] = group['name'], True
-            for occurrence in group['occurrences']:
-                # Older stock entries lack mtime. Adding the same source again
-                # fills in its snapshot date without creating a duplicate.
-                identity = {k:v for k,v in occurrence.items() if k != 'mtime'}
-                existing = next((o for o in item['occurrences']
-                    if {k:v for k,v in o.items() if k != 'mtime'} == identity), None)
-                if existing is None:
-                    item['occurrences'].append(deepcopy(occurrence))
-                elif 'mtime' in occurrence:
-                    existing['mtime'] = occurrence['mtime']
-            paths = {path_key(p) for p in item['pdfs']}
-            for path in group['pdfs']:
-                if path_key(path) not in paths:
-                    item['pdfs'].append(path)
-                    paths.add(path_key(path))
-            item['pdf_status'] = f"{len(item['pdfs'])}件" if item['pdfs'] else group['pdf_status']
+            item['pdf_status'] = group['pdf_status']
+            merge_references(item, group)
     return validate(result)

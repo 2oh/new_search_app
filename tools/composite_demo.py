@@ -19,7 +19,7 @@ def prepare(destination):
     publication = destination/'配信元'
     publication.mkdir()
     source = destination/'bom.sqlite'
-    create(source, destination/'構成部品表')
+    create(source, destination/'構成部品表', material_examples=True)
     pdfs = destination/'PDF'
     pdfs.mkdir()
     expand_demo(source, destination/'構成部品表', pdfs)

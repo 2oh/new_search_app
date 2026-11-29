@@ -10,7 +10,7 @@ import unicodedata
 import uuid
 
 from normal_search import SearchLimitExceeded, parse_search_query
-from part_rules import eligible, DEFAULT_RULES
+from part_rules import DEFAULT_RULES, compact_material, display_material, eligible, part_key
 from pdf_catalog import connect, digest, operation_lock
 
 
@@ -117,15 +117,20 @@ class Catalog:
             identifier = number if pdf_keyword(number) else pg
             if identifier.lower() in ('nan', 'none'):
                 identifier = ''
-            material = str(row['material'] or '').strip()
+            source_material = str(row['material'] or '')
+            compact = compact_material(source_material)
+            material = display_material(compact)
             row['identifier'], row['keyword'], row['material'] = identifier, pdf_keyword(identifier), material
             # Arrow PG is the same source row's inherited identifier, so searching
             # its actual number must find this row too (before grouping).
             row['search_text'] = row['search_text'] + '\0' + normalized(pg)
+            aliases = dict.fromkeys((compact, material))
+            for alias in aliases:
+                if alias and alias != source_material:
+                    row['search_text'] += '\0' + normalized(alias)
             match = re.match(r'([0-9]{4})(?![0-9])', row['filename'])
             row['product_id'] = match[1] if match else ''
-            identity = [identifier, material] if identifier else ['', material, row['path'], row['sheet'], row['row_number']]
-            row['key'] = json.dumps(identity, ensure_ascii=False)
+            row['key'] = part_key(identifier, material, row['path'], row['sheet'], row['row_number'])
             row['eligible'] = eligible(number, row['pg'], pg, row['quantity'], row['color'], rules)
             name = str(row['name'] or '').strip()
             if name and row['eligible']:

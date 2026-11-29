@@ -1,7 +1,27 @@
-"""Eligibility shared by the workbook and composite modes."""
+"""Part identity and eligibility rules."""
+import json
+import string
+
 import pandas as pd
 
 DEFAULT_RULES = ({'match_type': 'startswith', 'value': '16'},)
+ASCII_ALNUM = string.ascii_letters + string.digits
+FULLWIDTH_ALNUM = str.maketrans(''.join(chr(ord(char) + 0xFEE0) for char in ASCII_ALNUM), ASCII_ALNUM)
+
+
+def compact_material(value):
+    return ''.join(str(value or '').split()).translate(FULLWIDTH_ALNUM)
+
+
+def display_material(compact):
+    return compact.replace('t', ' t').replace('φ', ' φ')
+
+
+def part_key(identifier, material, *source):
+    identity = [identifier, material]
+    if not identifier:
+        identity.extend(source)
+    return json.dumps(identity, ensure_ascii=False)
 
 
 def clean(value):
