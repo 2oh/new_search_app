@@ -14,9 +14,13 @@ class InputFocus:
         self.restore_preferred_focus = None
         page.window.on_event = self.window_event
 
-    def bind(self, field):
+    def bind(self, field, *, select_all=False):
         def focus(e):
             self.active = field
+            if select_all and not self.away and field.value:
+                # Flutter uses UTF-16 offsets, including two units for supplementary characters.
+                field.selection = ft.TextSelection(0, len(field.value.encode('utf-16-le')) // 2)
+                self.page.update()
         def selection(e):
             # Subscribing also makes Flet send the current selection to Python.
             if not self.away:

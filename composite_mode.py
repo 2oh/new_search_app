@@ -15,6 +15,7 @@ from part_rules import DEFAULT_RULES
 from update_age import format_updated
 from composite_rows import CompositeRows
 from normal_search import SearchLimitExceeded
+from preview_layout import HINT_HEIGHT, TOOLBAR_HEIGHT
 from sheet_stock_view import SheetStockView
 
 SHOW_PDF_PREVIEW = 'PDFプレビューを表示'
@@ -58,6 +59,7 @@ class CompositeMode(CompositeRows):
         self.exclude = ft.TextField(label='除く文字列', hint_text='いずれかを含む明細を除外', expand=True, on_submit=self.search)
         self.progress = ft.ProgressBar(value=None, visible=False, width=140)
         self.search_button = ft.Button('検索', on_click=self.search)
+        self.clear_button = ft.OutlinedButton('条件クリア', on_click=self.clear_conditions)
         self.folder_button = ft.OutlinedButton('対象種別：すべて', on_click=self.choose_folders)
         self.sheet_button = ft.OutlinedButton('対象ASSY：すべて', on_click=self.choose_sheets)
         self.folder_labels = ft.Row(wrap=True, spacing=4, run_spacing=4, expand=True)
@@ -73,10 +75,9 @@ class CompositeMode(CompositeRows):
         ], spacing=6), padding=ft.Padding.only(left=210))
         # Filters stay below the entire search/reference row.
         self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude])], spacing=6, expand=True)
-        self.count = ft.Text()
-        self.preview_button = ft.OutlinedButton(SHOW_PDF_PREVIEW, on_click=self.toggle_preview)
+        self.preview_button = ft.OutlinedButton(SHOW_PDF_PREVIEW, on_click=self.toggle_preview, height=34)
         self.preview_hint = ft.Text('↑↓ 部品 ｜ Esc 閉じる', size=12, visible=False)
-        self.result_tab = ft.Tab(label='検索結果')
+        self.result_tab = ft.Tab(label='部品検索結果')
         self.stock_tab = ft.Tab(label='部品ストック')
         self.add_button = ft.Button('部品ストックへ追加', on_click=self.add_selected, style=button_style)
         self.remove_button = ft.TextButton('選択部品を削除', on_click=self.remove_selected, visible=False)
@@ -85,16 +86,17 @@ class CompositeMode(CompositeRows):
             ft.Button('全解除', on_click=self.select_none, style=selection_style),
             ft.Button('選択を反転', on_click=self.invert_selection, style=selection_style),
             self.add_button, self.remove_button, self.export_button]
-        self.toolbar_actions = ft.Row([*self.list_actions, self.preview_hint, self.preview_button],
+        self.toolbar_actions = ft.Row(self.list_actions.copy(),
             alignment=ft.MainAxisAlignment.END, expand=True, wrap=True)
-        self.toolbar = ft.Row([self.count, self.toolbar_actions], spacing=8)
+        self.toolbar = ft.Row([self.toolbar_actions], height=TOOLBAR_HEIGHT, spacing=8)
         self.list = ft.ListView(expand=True, spacing=0, build_controls_on_demand=True)
         self.image = ft.Image(src='', fit=ft.BoxFit.CONTAIN, width=400, expand=True, visible=False)
         self.preview_label = ft.Text('↑↓でプレビューする部品を移動できます', selectable=True)
         self.candidates = ft.Stack(height=PDF_CANDIDATE_HEIGHT, clip_behavior=ft.ClipBehavior.HARD_EDGE, visible=False)
         self.preview_panel = ft.Container(ft.Column([
             self.preview_label, self.candidates, self.image,
-        ], expand=True), width=420, padding=8, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, visible=False)
+        ], expand=True), width=420, padding=8, margin=ft.Margin.only(top=HINT_HEIGHT),
+            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, visible=False)
         self.init_rows()
         self.render()
 
@@ -157,6 +159,16 @@ class CompositeMode(CompositeRows):
 
     async def choose_sheets(self, event=None):
         await self.choose('sheets', '対象ASSY', self.sheet_button)
+
+    def clear_conditions(self, event=None):
+        if self.normal.busy() or self.preview_panel.visible:
+            return
+        for field in (self.query, self.exclude, self.ids, self.start, self.end):
+            field.value = ''
+        self.folders.clear()
+        self.sheets.clear()
+        self.refresh_filter_labels()
+        self.page.update()
 
     def refresh_filter_labels(self):
         for attribute, title, button, labels in [
@@ -442,19 +454,15 @@ class CompositeMode(CompositeRows):
         self.preview_panel.visible = visible
         self.filters.disabled = visible
         self.tab_bar.disabled = visible
-        self.list_panel.disabled = visible
+        self.list.disabled = visible
         for action in self.list_actions:
             action.disabled = visible
-        self.update_list_actions()
         if self.on_preview_visibility is not None:
             self.on_preview_visibility(visible)
 
     def update_list_actions(self):
-        show_actions = not self.preview_panel.visible
-        for action in self.list_actions[:3]:
-            action.visible = show_actions
-        self.add_button.visible = show_actions and not self.stock_view
-        self.remove_button.visible = self.export_button.visible = show_actions and self.stock_view
+        self.add_button.visible = not self.stock_view
+        self.remove_button.visible = self.export_button.visible = self.stock_view
 
     def close_preview(self):
         self.key_repeat.stop()
@@ -555,7 +563,7 @@ class CompositeMode(CompositeRows):
                 await self.open_candidate(index)
                 await self.focus_navigation()
 
-        number = chr(0x2460 + index) if index < 20 else f'{index + 1}.'
+        number = f'（{index + 1}）'
         name = ft.Text(f'{number} {Path(path).name}', max_lines=1, no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS)
         controls = [ft.TextButton(name, tooltip=path, on_click=show, expand=True)]
         if index == self.candidate_index:

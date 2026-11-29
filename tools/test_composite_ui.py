@@ -15,6 +15,7 @@ from composite_fixture import create
 
 async def exercise(scope, destination):
     import composite_catalog
+    import flet as ft
     import pdf_catalog
     composite = scope['composite_mode']
     composite.key_target.focus = AsyncMock()
@@ -35,6 +36,13 @@ async def exercise(scope, destination):
     normal.refresh_index_label()
     scope['mode_dropdown'].value = '複合'
     scope['on_mode_change'](None)
+    mode_form = scope['mode_form']
+    search_row = mode_form.controls[1]
+    assert search_row.controls[0] is composite.search_controls
+    assert mode_form.width - search_row.spacing - search_row.controls[1].width == normal.root_display.width
+    assert search_row.vertical_alignment == ft.CrossAxisAlignment.START
+    assert search_row.controls[1].height == composite.query.height + composite.exclude.height + composite.search_controls.spacing
+    assert search_row.controls[1].alignment == ft.Alignment.CENTER_LEFT
     assert composite.view.visible and not normal.view.visible and not scope['result_area'].visible
     assert [o.key for o in scope['mode_dropdown'].options] == ['PDFファイル名','複合','構成部品表']
     composite.ids.value = '0001'
@@ -130,6 +138,29 @@ async def exercise(scope, destination):
     with patch.object(composite, 'open_occurrence', new_callable=AsyncMock) as opened:
         await labels[1].on_click(None)
         assert opened.call_args.args[0]['path']==different['path']
+    from app_theme import assy_year_colors
+    years = ['2602', '2501', '2601']
+    sample_occurrences = [dict(original, path=str(destination/f'{year}.xlsx'), product_id=year)
+                          for year in years]
+    for theme in (ft.ThemeMode.DARK, ft.ThemeMode.LIGHT):
+        scope['theme_picker'].value = theme.value
+        scope['change_theme'](None)
+        assert composite.page.theme_mode == theme
+        colors = [assy_year_colors(f'2{digit}01', theme) for digit in range(10)]
+        assert len({background for background, _ in colors}) == 10
+        assert colors == [assy_year_colors(f'1{digit}02', theme) for digit in range(10)]
+        mixed, _ = composite.assy_cell(dict(group, occurrences=sample_occurrences), True)
+        same_color_year = dict(sample_occurrences[0], product_id='1602')
+        only, _ = composite.assy_cell(dict(group, occurrences=[same_color_year]), True)
+        mixed_labels = mixed.content.controls[0].content.controls[1].controls[0].controls
+        only_label = only.content.controls[0].content.controls[1].controls[0].controls[0]
+        assert [label.content.value for label in mixed_labels] == sorted(years)
+        assert mixed_labels[1].bgcolor == mixed_labels[2].bgcolor == only_label.bgcolor
+        assert mixed_labels[0].bgcolor != only_label.bgcolor
+        assert only_label.bgcolor == assy_year_colors('2602', theme)[0]
+        assert assy_year_colors('2602', ft.ThemeMode.DARK) != assy_year_colors('2602', ft.ThemeMode.LIGHT)
+    scope['theme_picker'].value = 'dark'
+    scope['change_theme'](None)
     composite.ids.value = '1002'
     composite.query.value = '取付金具'
     await composite.search()
@@ -147,12 +178,16 @@ async def exercise(scope, destination):
         attach.assert_not_called()
     sheets = composite.sheet_stock
     assert [(row['sheet'], row['hits']) for row in sheets.results] == [('ASSY2', 3)]
+    assert sheets.results_tab.label == 'シート検索結果（1）'
+    assert composite.result_tab.label == f'部品検索結果（{len(original_results)}）'
     assert composite.results == original_results and composite.items == original_parts
     sheets.select_all(True)
+    assert sheets.selection_badge.visible and sheets.selection_badge.content.value == '1'
     sheets.add()
     import sheet_stock
     assert sheet_stock.load(sheets.path) == sheets.items
     assert len(sheets.items) == 1 and not sheets.checked
+    assert not sheets.selection_badge.visible
     assert next(iter(sheets.boxes.values())).disabled
     composite.tabs.selected_index = 3
     composite.on_tab_change()
@@ -168,14 +203,24 @@ async def exercise(scope, destination):
     composite.tabs.selected_index = 0
     composite.on_tab_change()
     assert not sheets.view.visible and composite.body.visible
+    heading_height = composite.heading_box.height
     await composite.show_candidates(group)
     assert composite.preview_panel.visible and composite.image.visible
     assert composite.preview_button.content == 'PDFプレビューを閉じる'
     assert 'Esc 閉じる' in composite.preview_hint.value
     assert scope['mode_row'].disabled and scope['folder_settings_row'].disabled
-    assert composite.filters.disabled and composite.tab_bar.disabled and composite.list_panel.disabled
+    assert composite.filters.disabled and composite.tab_bar.disabled and composite.list.disabled
     assert all(action.disabled for action in composite.list_actions)
-    assert not any(action.visible for action in composite.list_actions)
+    assert all(action.visible for action in composite.list_actions[:3]) and composite.add_button.visible
+    assert composite.heading_box.height == heading_height and composite.preview_hint.visible
+    assert composite.list_panel.controls[:2] == [composite.preview_hint_strip, composite.heading_box]
+    assert composite.preview_hint_strip.content.controls[1] is composite.preview_hint
+    assert composite.preview_panel.margin.top == composite.preview_hint_strip.height
+    core_heading = composite.heading.controls[0]
+    pdf_heading = core_heading.controls[4].content
+    assert composite.preview_hint_offset.width == (
+        composite.heading_box.padding + 4 * core_heading.spacing + sum(c.width for c in core_heading.controls[:4])
+        + pdf_heading.controls[0].width + pdf_heading.spacing)
     assert not composite.preview_button.disabled and not composite.candidates.disabled
     assert await scope['input_focus'].restore_preferred_focus()
     overlay = scope['preview_focus_overlay']
@@ -189,7 +234,7 @@ async def exercise(scope, destination):
     assert composite.preview_panel.visible and composite.tabs.selected_index == 0
     await composite.search()
     assert not composite.preview_panel.visible and composite.active_key is None
-    assert not scope['mode_row'].disabled and not composite.filters.disabled and not composite.list_panel.disabled
+    assert not scope['mode_row'].disabled and not composite.filters.disabled and not composite.list.disabled
     assert not overlay.visible
     composite.key_target.focus.reset_mock()
     await overlay.on_tap(None)
@@ -198,12 +243,14 @@ async def exercise(scope, destination):
     await composite.show_candidates(group)
     before = deepcopy(composite.items)
     selection = set(composite.selection)
-    assert composite.toolbar_actions.controls[-2:] == [composite.preview_hint, composite.preview_button]
+    pdf_heading = composite.heading.controls[0].controls[4].content
+    assert pdf_heading.controls[1] is composite.preview_button and pdf_heading.spacing == 14
     assert all(c.style == scope['BUTTON_STYLE_SECONDARY'] for c in composite.list_actions[:3])
     assert composite.add_button.style == scope['BUTTON_STYLE_PRIMARY']
     composite.navigation_focused = False
     await scope['page'].on_keyboard_event(SimpleNamespace(key='Escape'))
     assert not composite.preview_panel.visible and composite.items == before and composite.selection == selection
+    assert composite.heading_box.height == heading_height and not composite.preview_hint.visible
     assert all(action.visible for action in composite.list_actions[:3]) and composite.add_button.visible
     assert not composite.remove_button.visible and not composite.export_button.visible
     await composite.show_candidates(group)
@@ -215,7 +262,7 @@ async def exercise(scope, destination):
     assert composite.active_key == group['key'] and composite.candidate_index == 1
     assert not composite.preview_label.visible
     selected_card = next(c for c in composite.candidates.controls if c.data == 1)
-    assert selected_card.content.controls[0].content.value == '② ' + Path(group['pdfs'][1]).name
+    assert selected_card.content.controls[0].content.value == '（2） ' + Path(group['pdfs'][1]).name
     assert abs(selected_card.left + selected_card.width / 2 - (composite.preview_panel.width - 16) / 2) < 0.01
     assert composite.candidates.controls[0].left < 0
     await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
@@ -389,6 +436,7 @@ async def serialized_row_lifecycle(destination):
     from flet.messaging.protocol import configure_encode_object_for_msgpack
     from frozen_selftest import MemoryConnection, Session
     from composite_mode import CompositeMode
+    from normal_mode import NormalMode
     encode = configure_encode_object_for_msgpack(BaseControl)
     def pack(value):
         return msgpack.packb(value, default=encode)
@@ -397,7 +445,7 @@ async def serialized_row_lifecycle(destination):
             pack(message)
     session = Session(WireConnection())
     token = _context_page.set(session.page)
-    normal = SimpleNamespace(index_database=destination/'unused.sqlite', busy=lambda:False)
+    normal = SimpleNamespace(index_database=destination/'unused.sqlite', busy=lambda:False, header=NormalMode.header)
     try:
         mode = CompositeMode(session.page, normal, stock_path=destination/'lifecycle-stock.json')
         mode.view.visible = True
@@ -429,6 +477,19 @@ async def serialized_row_lifecycle(destination):
         assert [c.label.value for c in mode.folder_labels.controls] == ['A', 'B']
         mode.folder_labels.controls[0].on_delete(None)
         assert mode.folders == {'B'} and mode.sheets == {'ASSY1', 'ASSY2'}
+        for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end):
+            field.value = 'previous'
+        mode.clear_conditions()
+        assert not mode.folders and not mode.sheets
+        assert not any(field.value for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end))
+        assert len(mode.results) == 3 and len(mode.items) == 1
+        session.page.width = 1200
+        mode.resize_rows()
+        narrow = mode.assy_columns
+        session.page.width = 1920
+        mode.resize_rows()
+        assert mode.assy_columns > narrow
+        pack(session.get_page_patch())
     finally:
         session.close()
         _context_page.reset(token)

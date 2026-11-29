@@ -1,4 +1,6 @@
 """Warm light palette with muted Monokai accents; preserve the default dark theme."""
+from colorsys import hls_to_rgb
+
 import flet as ft
 
 
@@ -26,3 +28,18 @@ def apply_theme(page, choice):
         shadow='#000000', scrim='#000000', surface_tint='#526B20',
     ), scaffold_bgcolor='#EDE7D4', canvas_color='#EDE7D4')
     return choice
+
+
+def assy_year_colors(vehicle_id: str, mode: ft.ThemeMode):
+    prefix = vehicle_id[:2]
+    if len(prefix) != 2 or not prefix.isascii() or not prefix.isdigit():
+        return ft.Colors.SECONDARY_CONTAINER, ft.Colors.ON_SECONDARY_CONTAINER
+    # Use ten evenly spaced hues, with neighboring digits far apart.
+    hue = (int(prefix[1]) * 0.3 + 0.08) % 1
+    if mode == ft.ThemeMode.LIGHT:
+        lightness, saturation, foreground = 0.80, 0.37, '#272820'
+    else:
+        lightness, saturation, foreground = 0.32, 0.38, '#F1F0E9'
+    rgb = hls_to_rgb(hue, lightness, saturation)
+    background = '#' + ''.join(f'{round(channel * 255):02X}' for channel in rgb)
+    return background, foreground

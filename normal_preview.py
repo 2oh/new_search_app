@@ -6,9 +6,15 @@ from pathlib import Path
 import flet as ft
 from normal_search import path_key
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
+from preview_layout import BUTTON_GAP, HINT_HEIGHT
 
 
 ROW_HEIGHT = 52
+HEADING_HEIGHT = 48
+HEADING_PADDING = 6
+FILE_NAME_TITLE_WIDTH = 60
+COLUMN_GAP = 8
+ROW_NUMBER_WIDTH = 40
 SHOW_PREVIEW = 'PDFプレビューを表示'
 HIDE_PREVIEW = 'PDFプレビューを閉じる'
 
@@ -22,6 +28,7 @@ class NormalPreview:
         self.preview_checks = {}
         self.preview_paths = []
         self.preview_path_cells = []
+        self.preview_name_cells = []
         self.preview_offset = 0
         self.preview_viewport = None
         self.preview_focused = False
@@ -31,13 +38,23 @@ class NormalPreview:
             enable_interactive_selection=False, content_padding=0,
             on_focus=lambda e: setattr(self, 'preview_focused', True),
             on_blur=lambda e: setattr(self, 'preview_focused', False))
-        self.preview_button = ft.OutlinedButton(SHOW_PREVIEW, on_click=self.toggle_preview)
+        button_style = ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=8), text_style=ft.TextStyle(size=13))
+        self.preview_button = ft.OutlinedButton(SHOW_PREVIEW, on_click=self.toggle_preview,
+            width=144, height=34, style=button_style)
+        self.stack_preview_button = ft.OutlinedButton(SHOW_PREVIEW, on_click=self.toggle_preview,
+            width=144, height=34, style=button_style)
+        self.preview_close_button = ft.OutlinedButton(HIDE_PREVIEW, on_click=self.toggle_preview,
+            width=144, height=34, style=button_style)
         self.preview_hint = ft.Text('↑↓ PDFを移動 ｜ Enter チェックを切り替え ｜ Esc 閉じる', size=12, visible=False)
         self.preview_list = ft.ListView(expand=True, spacing=0, padding=0, item_extent=ROW_HEIGHT,
             build_controls_on_demand=True, on_scroll=self.track_preview_scroll)
-        self.preview_heading = ft.Row(spacing=8)
-        self.preview_listing = ft.Column([ft.Container(self.preview_heading, height=36,
-            padding=ft.Padding.symmetric(horizontal=6), bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST),
+        self.preview_heading = ft.Row(spacing=COLUMN_GAP)
+        self.preview_hint_offset = ft.Container()
+        self.preview_hint_strip = ft.Container(ft.Row([self.preview_hint_offset, self.preview_hint], spacing=0),
+            height=HINT_HEIGHT)
+        self.preview_listing = ft.Column([self.preview_hint_strip,
+            ft.Container(self.preview_heading, height=HEADING_HEIGHT,
+            padding=ft.Padding.symmetric(horizontal=HEADING_PADDING), bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST),
             self.preview_list], spacing=0, visible=False)
         previous = self.page.on_keyboard_event
 
@@ -83,26 +100,38 @@ class NormalPreview:
     def set_preview_layout(self):
         width = self.page.width or 1200
         old_panel = max(350, width * .40)
-        old_path = min(self.table_path_width() * .75, width * .25)
-        # Other columns, margins and gaps keep their original widths.
-        old_name = max(0, width - old_panel - old_path - 263)
-        self.preview_panel.width = old_panel + (old_path + old_name) * .10
-        path_width = old_path * .90
+        # Keep the path and file-name columns equal while reserving room for the
+        # fixed columns, spacing, and margins. At 1200px each gets at least 220px.
+        fixed_width = 263
+        panel_limit = max(350, width - fixed_width - 440)
+        panel_width = min(old_panel + max(0, width - old_panel - fixed_width) * .10,
+                          panel_limit)
+        self.preview_panel.width = panel_width
+        path_width = max(0, (width - panel_width - fixed_width) / 2)
+        self.preview_hint_offset.width = (HEADING_PADDING + ROW_NUMBER_WIDTH + 2 * COLUMN_GAP
+                                          + path_width + FILE_NAME_TITLE_WIDTH + BUTTON_GAP)
         for cell in self.preview_path_cells:
+            cell.width = path_width
+        for cell in self.preview_name_cells:
             cell.width = path_width
 
     def build_preview_rows(self, items):
         self.preview_rows, self.preview_paths = [], []
-        self.preview_path_cells, self.preview_checks = [], {}
+        self.preview_path_cells, self.preview_name_cells, self.preview_checks = [], [], {}
 
         def columns(number, folder, name, date, check):
             path_cell = ft.Container(folder)
+            name_cell = ft.Container(name)
             self.preview_path_cells.append(path_cell)
-            return [ft.Container(number, width=40), path_cell, ft.Container(name, expand=True),
+            self.preview_name_cells.append(name_cell)
+            return [ft.Container(number, width=ROW_NUMBER_WIDTH), path_cell, name_cell,
                     ft.Container(date, width=85), ft.Container(check, width=66)]
 
         self.preview_heading.controls = columns(
-            ft.Text('項番'), ft.Text('パス'), ft.Text('ファイル名'), ft.Text('更新日時'),
+            ft.Text('項番'), ft.Text('パス'),
+            ft.Row([ft.Text('ファイル名', size=12, weight=ft.FontWeight.BOLD, width=FILE_NAME_TITLE_WIDTH),
+                    self.preview_close_button],
+                   spacing=BUTTON_GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER), ft.Text('更新日時'),
             ft.Text('選択' if self.preview_stock else '追加'))
         boxes = self.selection_boxes[self.preview_stock]
         stacked = {path_key(item['path']) for item in self.items}
@@ -135,7 +164,7 @@ class NormalPreview:
                     overflow=ft.TextOverflow.ELLIPSIS, tooltip=str(Path(path).parent)),
                 ft.Text(Path(path).name + status, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
                         tooltip=path + status),
-                ft.Text(date, size=13), check), spacing=8), on_click=select, height=ROW_HEIGHT,
+                ft.Text(date, size=13), check), spacing=COLUMN_GAP), on_click=select, height=ROW_HEIGHT,
                 padding=ft.Padding.symmetric(horizontal=6),
                 border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT))))
         self.preview_list.controls = self.preview_rows
@@ -158,6 +187,8 @@ class NormalPreview:
         self.preview_panel.visible = self.preview_hint.visible = True
         self.preview_target.visible = True
         self.preview_button.content = HIDE_PREVIEW
+        self.stack_preview_button.content = HIDE_PREVIEW
+        self.preview_close_button.visible = True
         self.tab_bar.disabled = self.result_actions.disabled = self.stock_actions.disabled = True
         self.folder_button.disabled = True
         self.update_tab_actions()
@@ -175,6 +206,8 @@ class NormalPreview:
         self.preview_panel.visible = self.preview_hint.visible = False
         self.preview_target.visible = self.preview_focused = False
         self.preview_button.content = SHOW_PREVIEW
+        self.stack_preview_button.content = SHOW_PREVIEW
+        self.preview_close_button.visible = False
         self.tab_bar.disabled = self.result_actions.disabled = self.stock_actions.disabled = False
         self.folder_button.disabled = False
         self.update_tab_actions()
@@ -182,7 +215,8 @@ class NormalPreview:
         self.preview_listing.visible = False
         self.preview_index = None
         self.preview_offset, self.preview_viewport = 0, None
-        self.preview_rows, self.preview_paths, self.preview_path_cells, self.preview_checks = [], [], [], {}
+        self.preview_rows, self.preview_paths = [], []
+        self.preview_path_cells, self.preview_name_cells, self.preview_checks = [], [], {}
         self.preview_list.controls = []
         self.clear_preview()
         if self.on_preview_visibility:

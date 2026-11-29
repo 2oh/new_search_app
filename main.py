@@ -18,7 +18,8 @@ from reference_data import ReferenceData
 from app_theme import apply_theme
 from normal_mode import NormalMode
 from composite_mode import CompositeMode
-from bom_preview import BomPreview
+from bom_preview import BomPreview, HEADING_HEIGHT as BOM_HEADING_HEIGHT
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING
 from part_rules import eligible as part_eligible, is_zero_quantity
 from pdf_catalog import snapshot_paths
 from datetime import datetime
@@ -28,7 +29,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.13"
+APP_VERSION = "v1.4.14"
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
 OUTPUT_FILENAME_LABEL = APP_VERSION
@@ -37,7 +38,7 @@ DEBUG = False
 PDF_FILE_NAME_COLOR = ft.Colors.PRIMARY
 PDF_FILE_NAME_HOVER_COLOR = ft.Colors.TERTIARY
 
-OUTPUT_PDF_COLUMN_WIDTH = 335
+OUTPUT_PDF_COLUMN_WIDTH = 343
 
 def debug_print(*args, **kwargs):
     if DEBUG:
@@ -980,19 +981,28 @@ def main(page: ft.Page):
             page.update()
 
     # ---- 検索モード行 ----
+    mode_action_width = 128
+    mode_action_gap = 6
+    search_field_height = 48
+
     def update_mode_fields():
         bom_active = mode_dropdown.value == '構成部品表'
         composite_active = mode_dropdown.value == '複合'
         manual_field = composite_mode.search_controls if composite_active else normal_mode.search_controls
         search_button = composite_mode.search_button if composite_active else normal_mode.search_button
+        clear_button = composite_mode.clear_button if composite_active else normal_mode.clear_button
         indicator = composite_mode.progress if composite_active else normal_mode.search_indicator
-        mode_row.controls = [
+        mode_form.controls = [
             ft.Column([mode_dropdown] + ([] if bom_active else [ft.Row(
-                [indicator, search_button], height=48, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                [indicator, search_button], height=search_field_height, vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 alignment=ft.MainAxisAlignment.END, spacing=8)]), spacing=6, width=200),
-            excel_control_row if bom_active else manual_field,
-            reference_separator, reference_panel, reference_actions]
-        mode_row.vertical_alignment = ft.CrossAxisAlignment.START
+            excel_control_row if bom_active else ft.Row([
+                manual_field, ft.Container(clear_button, width=mode_action_width,
+                    height=2 * search_field_height + manual_field.spacing, alignment=ft.Alignment.CENTER_LEFT),
+            ], expand=True, spacing=mode_action_gap, vertical_alignment=ft.CrossAxisAlignment.START),
+        ]
+        # The top folder field ends at the same point as the entry fields, before the action buttons.
+        mode_form.width = normal_mode.root_display.width + mode_action_gap + mode_action_width
         set_excel_ui_enabled(bom_active)
 
         normal_active = mode_dropdown.value == "PDFファイル名"
@@ -1002,7 +1012,7 @@ def main(page: ft.Page):
         composite_mode.filters.visible = mode_dropdown.value == "複合"
         normal_mode.activate(normal_active)
         excel_control_row.visible = bom_active
-        table_header.visible = bom_active
+        table_toolbar.visible = bom_active
         result_area.visible = bom_active
         if not bom_active:
             bom_preview.close()
@@ -1015,10 +1025,8 @@ def main(page: ft.Page):
         message.value = ""
         update_mode_fields()
 
-    mode_row = ft.Row(
-        controls=[],
-        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-    )
+    mode_form = ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.START)
+    mode_row = ft.Row(vertical_alignment=ft.CrossAxisAlignment.START)
     mode_dropdown.on_select = on_mode_change
 
     input_focus = InputFocus(page)
@@ -1040,7 +1048,7 @@ def main(page: ft.Page):
         column_spacing=12,
         horizontal_margin=8,
         data_row_height=72,
-        heading_row_height=56,
+        heading_row_height=BOM_HEADING_HEIGHT,
         fixed_top_rows=1,
         fixed_left_columns=0,
         min_width=240,
@@ -1049,7 +1057,6 @@ def main(page: ft.Page):
         heading_row_color=ft.Colors.SURFACE_CONTAINER_HIGHEST,
     )
     table_header = ft.Row([], alignment=ft.MainAxisAlignment.END, wrap=True)
-    table_toolbar = ft.Container(table_header, alignment=ft.Alignment.CENTER_RIGHT)
 
     # PDF出力時に処理結果CSVも保存するかどうか。
     # 通常運用では不要なため、起動時は常にOFF。
@@ -1739,6 +1746,7 @@ def main(page: ft.Page):
         await bom_preview.toggle(current_df)
 
     bom_preview.button.on_click = toggle_bom_preview
+    bom_preview.close_button.on_click = toggle_bom_preview
 
     def render_table_from_df(df: pd.DataFrame):
         nonlocal current_df
@@ -1887,10 +1895,8 @@ def main(page: ft.Page):
 
             header_text = create_header_text()
             if column_name == "採用PDFパス":
-                return ft.Container(
-                    content=header_text,
-                    tooltip="パスをクリック：Explorerで表示\nファイル名をクリック：PDFを開く",
-                )
+                header_text.tooltip = "パスをクリック：Explorerで表示\nファイル名をクリック：PDFを開く"
+                return ft.Row([header_text, bom_preview.button], spacing=BUTTON_GAP)
 
             # 検索文字列列は、入力欄の幅に合わせて見出しを中央寄せする
             if column_name == "検索用文字列":
@@ -1943,7 +1949,7 @@ def main(page: ft.Page):
         # DataTable2 uses explicit widths rather than measuring every cell.
         # Widths include cell padding; keep room for two-line values and badges.
         column_widths = {
-            "項番": 46, "品名": 300, "材料": 112, "品番PG名": 182,
+            "項番": 46, "品名": 180, "材料": 224, "品番PG名": 182,
             "数量": 64, "数量セル色": 48, "出力可否": 84,
             "検索用文字列": 117, "共通": 48, "候補確認": 88,
             "採用PDFパス": OUTPUT_PDF_COLUMN_WIDTH + 12,
@@ -1963,7 +1969,7 @@ def main(page: ft.Page):
                 dt2.DataColumn2(
                     create_header_label(c, badge_counts),
                     # One flexible column receives spare room on wide screens.
-                    fixed_width=None if c == "品名" else widths[c],
+                    fixed_width=None if c == "採用PDFパス" else widths[c],
                     size=dt2.DataColumnSize.M,
                 )
                 for c in display_columns
@@ -2296,7 +2302,6 @@ def main(page: ft.Page):
                         )
 
                         text_control = ft.Container(
-                            width=OUTPUT_PDF_COLUMN_WIDTH,
                             content=ft.Column(
                                 controls=[
                                     create_output_pdf_link(
@@ -2767,7 +2772,7 @@ def main(page: ft.Page):
                     ft.Button("選択を反転", on_click=lambda e: toggle_all(None), style=BUTTON_STYLE_SECONDARY),
                     ft.Row([export_pdf_btn, result_csv_checkbox], tight=True, spacing=8),
                 ]
-                table_header.controls = [*bom_actions, bom_preview.key_target, bom_preview.hint, bom_preview.button]
+                table_header.controls = list(bom_actions)
 
                 render_table_from_df(df)
 
@@ -3603,10 +3608,10 @@ def main(page: ft.Page):
 
     sheet_dropdown.width = None
     sheet_dropdown.expand = True
-    pick_excel_btn.width = extract_btn.width = 128
+    pick_excel_btn.width = extract_btn.width = mode_action_width
     excel_control_row = ft.Column([
-        ft.Row([excel_file_field, pick_excel_btn], spacing=6),
-        ft.Row([sheet_dropdown, extract_btn], spacing=6),
+        ft.Row([excel_file_field, pick_excel_btn], spacing=mode_action_gap),
+        ft.Row([sheet_dropdown, extract_btn], spacing=mode_action_gap),
     ], expand=True, spacing=6)
 
     def save_pdf_index_publish(value):
@@ -3650,9 +3655,12 @@ def main(page: ft.Page):
     composite_mode.search_button.style = BUTTON_STYLE_PRIMARY
     normal_mode.search_indicator.width = composite_mode.progress.width = 80
     normal_mode.search_indicator.height = composite_mode.progress.height = 6
-    for field in [normal_mode.query, normal_mode.exclude, normal_mode.publish_field,
-                  composite_mode.query, composite_mode.exclude, composite_mode.ids,
-                  composite_mode.start, composite_mode.end, output_folder_field]:
+    for field in (normal_mode.query, normal_mode.exclude, composite_mode.query, composite_mode.exclude):
+        field.height = search_field_height
+    for field in (normal_mode.query, normal_mode.exclude, composite_mode.query,
+                  composite_mode.exclude, composite_mode.ids, composite_mode.start, composite_mode.end):
+        input_focus.bind(field, select_all=True)
+    for field in (normal_mode.publish_field, output_folder_field):
         input_focus.bind(field)
     normal_mode.sync_other = composite_mode.sync_index
     normal_mode.on_pdf_updated = composite_mode.pdf_updated
@@ -3660,6 +3668,7 @@ def main(page: ft.Page):
     normal_mode.index_controls.controls = []
     def change_theme(e):
         config['theme_mode'] = apply_theme(page, theme_picker.value)
+        composite_mode.render()
         save_config()
         page.update()
 
@@ -3700,12 +3709,13 @@ def main(page: ft.Page):
         save_pdf_index_publish(value)
         reference_data.invalidate()
     normal_mode.save_publish = save_reference_folder
-    reference_panel = ft.Container(reference_data.view, width=460)
+    reference_panel = ft.Container(reference_data.view, expand=True)
     reference_separator = ft.Container(ft.VerticalDivider(width=12, thickness=1), height=112, width=12)
     normal_mode.sync_button.height = 36
     reference_actions = ft.Column([data_settings_button,
-        ft.Row([normal_mode.sync_button, exit_button], spacing=8, alignment=ft.MainAxisAlignment.END)], width=260, spacing=4,
+        ft.Row([normal_mode.sync_button, exit_button], spacing=8, alignment=ft.MainAxisAlignment.END)], width=232, spacing=4,
         horizontal_alignment=ft.CrossAxisAlignment.END)
+    mode_row.controls = [mode_form, reference_separator, reference_panel, reference_actions]
     folder_settings_row.controls[0] = normal_mode.root_display
 
     fixed_controls = ft.Container(
@@ -3738,15 +3748,19 @@ def main(page: ft.Page):
 
     # DataTable2 owns both scroll axes and pins its header internally.
     # Give it bounded space: an outer scrolling Column would unbound its height.
-    table_area = ft.Container(content=table, expand=True)
+    table_area = ft.Container(ft.Column([
+        ft.Container(height=HINT_HEIGHT),
+        ft.Container(table, expand=True),
+    ], spacing=0), expand=True)
 
     def lock_bom_preview(visible):
         table_area.visible = not visible
-        for action in bom_actions:
-            action.visible = not visible
+        table_header.disabled = visible
         lock_preview_controls(visible)
 
     bom_preview.on_visibility = lock_bom_preview
+    table_toolbar = ft.Row([ft.Container(bom_preview.key_target, width=1, height=1),
+        ft.Container(table_header, expand=True)], height=TOOLBAR_HEIGHT, spacing=8)
     result_area = ft.Row([
         ft.Stack([table_area, bom_preview.listing], expand=True, fit=ft.StackFit.EXPAND),
         bom_preview.panel,
@@ -3760,11 +3774,13 @@ def main(page: ft.Page):
             normal_mode.view,
             composite_mode.view,
         ],
+        spacing=TOOLBAR_SPACING,
         expand=True,
     )
 
     def on_page_resize(e):
         normal_mode.resize_settings()
+        mode_form.width = normal_mode.root_display.width + mode_action_gap + mode_action_width
         if mode_dropdown.value == "PDFファイル名":
             normal_mode.resize()
             page.update()

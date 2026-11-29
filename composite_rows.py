@@ -4,7 +4,14 @@ from datetime import datetime
 from pathlib import Path
 import inspect
 import flet as ft
+from app_theme import assy_year_colors
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_SPACING
+
+PDF_TITLE_WIDTH = 30
+ASSY_NAME_WIDTH = 110
+ASSY_LABEL_WIDTH = 48
+ASSY_LABEL_GAP = 4
 
 
 class CompositeRows:
@@ -14,14 +21,23 @@ class CompositeRows:
         self.expanded_keys = set()
         self.scroll_offset = 0
         self.viewport_height = 400
+        self.assy_columns = 3
         self.list.on_scroll = self.on_list_scroll
         self.heading_assy = ft.Container(ft.Text('使用ASSY', weight=ft.FontWeight.BOLD), width=440)
+        selection_heading = self.normal.header('選択', 0)
+        self.selection_badge = selection_heading.controls[1]
+        self.selection_badge.visible = False
+        pdf_heading = ft.Row([ft.Text('PDF', width=PDF_TITLE_WIDTH), self.preview_button], spacing=BUTTON_GAP)
         self.heading = ft.Row([self.core_columns([
-            ft.Text('項番'), ft.Text('品番／PG'), ft.Text('代表品名'), ft.Text('材料'), ft.Text('PDF'), ft.Text('選択')]),
+            ft.Text('項番'), ft.Text('品番／PG'), ft.Text('代表品名'), ft.Text('材料'), pdf_heading,
+            selection_heading], header=True),
             self.heading_assy], spacing=8)
-        self.heading_box = ft.Container(self.heading, padding=6, height=36,
+        self.heading_box = ft.Container(self.heading, padding=6, height=46,
             bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST)
-        self.list_panel = ft.Column([self.heading_box, self.list], expand=True, spacing=0,
+        self.preview_hint_offset = ft.Container()
+        self.preview_hint_strip = ft.Container(ft.Row([self.preview_hint_offset, self.preview_hint], spacing=0),
+            height=HINT_HEIGHT)
+        self.list_panel = ft.Column([self.preview_hint_strip, self.heading_box, self.list], expand=True, spacing=0,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         # Consume Flutter's default directional focus/scroll action locally.
         # Preview locks the search and result controls. Arrows remain usable
@@ -62,15 +78,15 @@ class CompositeRows:
             self.sheet_stock.results_tab, self.sheet_stock.stock_tab])
         self.tabs = ft.Tabs(length=4, selected_index=0, on_change=self.on_tab_change, expand=True,
             content=ft.Column([self.tab_bar, self.toolbar, self.body, self.sheet_stock.view],
-                expand=True, spacing=6, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))
+                expand=True, spacing=TOOLBAR_SPACING, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))
         self.view = ft.Container(self.tabs, expand=True, visible=False,
             alignment=ft.Alignment.TOP_LEFT)
 
     @staticmethod
-    def core_columns(controls):
+    def core_columns(controls, *, header=False):
         widths = [44, 106, None, 104, None, 96]
         return ft.Row([ft.Container(c, width=w) for c,w in zip(controls,widths)],
-            expand=True, spacing=8, vertical_alignment=ft.CrossAxisAlignment.START)
+            expand=True, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER if header else ft.CrossAxisAlignment.START)
 
     def on_list_scroll(self, event):
         self.scroll_offset = event.pixels
@@ -81,7 +97,8 @@ class CompositeRows:
 
     def sync_selection(self):
         selected = sum(i['selected'] for i in self.items) if self.stock_view else len(self.selection)
-        self.count.value = f'{len(self.groups())}部品 / 選択 {selected}部品'
+        self.selection_badge.content.value = str(selected)
+        self.selection_badge.visible = selected > 0
         for group in self.groups():
             cached = self.row_cache.get(group['key'])
             if cached:
@@ -89,6 +106,7 @@ class CompositeRows:
 
     def render(self):
         groups = self.groups()
+        self.result_tab.label = f'部品検索結果（{len(self.results)}）'
         self.stock_tab.label = f'部品ストック（{len(self.items)}）'
         self.update_list_actions()
         stacked = {g['key'] for g in self.items}
@@ -97,7 +115,7 @@ class CompositeRows:
             key = group['key']
             # Selection-only changes retain the actual row controls and scroll state.
             snapshot = {k:v for k,v in group.items() if k != 'selected'}
-            signature = (snapshot, self.stock_view, key in stacked, key in self.expanded_keys)
+            signature = (snapshot, self.stock_view, key in stacked, key in self.expanded_keys, self.page.theme_mode)
             cached = self.row_cache.get(key)
             if cached is None or cached['signature'] != signature:
                 cached = self.make_row(group, key in stacked, number)
@@ -171,14 +189,15 @@ class CompositeRows:
         core = self.core_columns([ft.Container(number_label, padding=ft.Padding.symmetric(vertical=6)),
             identity, ft.Container(text(group['name']), padding=ft.Padding.symmetric(vertical=6)),
             ft.Container(text(group['material'] or '未記載'), padding=ft.Padding.symmetric(vertical=6)),
-            ft.Column(pdf_controls, spacing=0), ft.Column(actions, spacing=0)])
+            ft.Container(ft.Column(pdf_controls, spacing=0), padding=ft.Padding.only(top=6)),
+            ft.Column(actions, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER)])
         row = ft.Container(ft.Row([core, assy], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
             # Rebuilt keyed controls are reconciled as frozen by Flet 1.0.1.
             # Rows use object identity; scrolling already uses pixel offsets.
             padding=6,
             border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)))
         return dict(row=row, core=core, number=number_label, check=checkbox, assy=assy,
-            base_height=max(72,pdf_height+12), assy_height=assy_height+12)
+            base_height=max(72,pdf_height+18), assy_height=assy_height+18)
 
     def assy_cell(self, group, expanded):
         sheets = OrderedDict()
@@ -191,20 +210,26 @@ class CompositeRows:
             sheets.setdefault(occurrence['sheet'], []).append(occurrence)
         entries = list(sheets.items())
         controls, height = [], 0
-        hidden = len(entries)>2 or any(len(v)>3 for _,v in entries)
+        columns = self.assy_columns
+        hidden = len(entries)>2 or any(len(v)>columns for _,v in entries)
         for sheet, occurrences in (entries if expanded else entries[:2]):
             labels = []
-            for occurrence in (occurrences if expanded else occurrences[:3]):
+            occurrences = sorted(occurrences, key=lambda item: (not item['product_id'], item['product_id']))
+            for occurrence in (occurrences if expanded else occurrences[:columns]):
                 async def launch(event, occurrence=occurrence):
                     await self.open_occurrence(occurrence)
-                label = occurrence['product_id'] or Path(occurrence['path']).name
+                vehicle_id = occurrence['product_id']
+                label = vehicle_id or Path(occurrence['path']).name
+                background, foreground = assy_year_colors(vehicle_id, self.page.theme_mode)
                 labels.append(ft.Container(ft.Text(label, size=13, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
-                    color=ft.Colors.ON_SECONDARY_CONTAINER), width=72, height=26, padding=4,
-                    bgcolor=ft.Colors.SECONDARY_CONTAINER, border_radius=4, ink=True, on_click=launch,
+                    color=foreground),
+                    width=ASSY_LABEL_WIDTH, height=26, padding=4,
+                    bgcolor=background,
+                    border_radius=4, ink=True, on_click=launch,
                     tooltip=self.occurrence_tooltip(occurrence)))
-            lines = [ft.Row(labels[i:i+3],spacing=4) for i in range(0,len(labels),3)]
+            lines = [ft.Row(labels[i:i+columns], spacing=ASSY_LABEL_GAP) for i in range(0,len(labels),columns)]
             line_height = max(1,len(lines))*28+4
-            controls.append(ft.Container(ft.Row([ft.Text(sheet, size=13, width=110, max_lines=2,
+            controls.append(ft.Container(ft.Row([ft.Text(sheet, size=13, width=ASSY_NAME_WIDTH, max_lines=2,
                 overflow=ft.TextOverflow.ELLIPSIS, tooltip=sheet), ft.Column(lines, spacing=2)], spacing=6,
                 vertical_alignment=ft.CrossAxisAlignment.START), height=line_height,
                 border=ft.Border(bottom=ft.BorderSide(1,ft.Colors.OUTLINE_VARIANT))))
@@ -213,7 +238,7 @@ class CompositeRows:
             controls.append(ft.TextButton('折りたたむ' if expanded else f'… 使用ASSYをすべて表示（{len(seen)}件）',
                 height=28, on_click=lambda e:self.expand_row(group['key'])))
             height += 28
-        return ft.Container(ft.Column(controls, spacing=0), width=440), height
+        return ft.Container(ft.Column(controls, spacing=0), padding=ft.Padding.only(top=6)), height
 
     @staticmethod
     def occurrence_tooltip(occurrence):
@@ -252,11 +277,17 @@ class CompositeRows:
         # Fixed columns, including the row number, plus gaps and page/row padding.
         fixed_width = 430
         flexible = max(0, width - previous_right - fixed_width)
-        name_width = max(90, flexible * 3 / 7 * 0.6)
-        pdf_width = max(135, flexible * 4 / 7 * 0.75)
-        right_width = max(0, width - fixed_width - name_width - pdf_width)
+        name_width = max(81, flexible * 3 / 7 * 0.54)
+        material_width = 208
+        pdf_width = max(224, flexible * 4 / 7 * 0.75)
+        right_width = max(0, width - fixed_width - (material_width - 104) - name_width - pdf_width)
         self.heading.controls[0].controls[2].width = name_width
+        self.heading.controls[0].controls[3].width = material_width
         self.heading.controls[0].controls[4].width = pdf_width
+        core_heading = self.heading.controls[0]
+        self.preview_hint_offset.width = (
+            sum(cell.width for cell in core_heading.controls[:4]) + 4 * core_heading.spacing
+            + self.heading_box.padding + PDF_TITLE_WIDTH + BUTTON_GAP)
         self.preview_panel.width = right_width
         self.image.width = max(0, right_width - 16)
         self.layout_candidates()
@@ -264,9 +295,21 @@ class CompositeRows:
         self.heading_assy.visible = not compact
         # Row padding consumes 12px; the external preview does not.
         self.heading_assy.width = max(0, right_width - 12)
-        for cached in self.row_cache.values():
+        columns = max(1, int((self.heading_assy.width - ASSY_NAME_WIDTH - 6 + ASSY_LABEL_GAP)
+                             // (ASSY_LABEL_WIDTH + ASSY_LABEL_GAP)))
+        reflow_assy = self.assy_columns != columns
+        self.assy_columns = columns
+        for group in self.groups():
+            cached = self.row_cache.get(group['key'])
+            if cached is None:
+                continue
             cached['core'].controls[2].width = name_width
+            cached['core'].controls[3].width = material_width
             cached['core'].controls[4].width = pdf_width
+            if reflow_assy:
+                assy, height = self.assy_cell(group, group['key'] in self.expanded_keys)
+                cached['assy'].content = assy.content
+                cached['assy_height'] = height + 18
             cached['assy'].visible = not compact
             cached['assy'].width = self.heading_assy.width
             # Keep the same heights on toggle so scroll position remains stable.

@@ -5,6 +5,7 @@ from pathlib import Path
 import flet as ft
 
 import sheet_stock as stock
+from preview_layout import TOOLBAR_HEIGHT, TOOLBAR_SPACING
 from sheet_export import export_sheets
 
 
@@ -19,24 +20,31 @@ class SheetStockView:
             self.items = stock.load(self.path)
         except (OSError, ValueError) as exc:
             self.load_error = f'シートストックを読み込めません。保存データを保持します：{exc}'
-        self.results_tab = ft.Tab(label='シート一覧')
+        self.results_tab = ft.Tab(label='シート検索結果')
         self.stock_tab = ft.Tab(label='シートストック')
-        self.count = ft.Text()
+        selection_heading = self.owner.normal.header('選択', 0)
+        self.selection_badge = selection_heading.controls[1]
+        self.selection_badge.visible = False
         self.add_button = ft.Button('シートをストックへ追加', on_click=self.add, style=button_style)
         self.export_button = ft.Button('シートをExcel出力', on_click=self.export, style=button_style)
         self.remove_button = ft.TextButton('選択シートを削除', on_click=self.confirm_remove)
-        self.toolbar = ft.Row([self.count, ft.Container(expand=True),
+        self.toolbar = ft.Row([ft.Container(expand=True),
             ft.Button('全選択', on_click=lambda e: self.select_all(True), style=selection_style),
             ft.Button('全解除', on_click=lambda e: self.select_all(False), style=selection_style),
-            self.add_button, self.remove_button, self.export_button], spacing=8)
+            self.add_button, self.remove_button, self.export_button], height=TOOLBAR_HEIGHT, spacing=8)
         self.heading = ft.Container(height=36, padding=6, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST)
+        headings = ('項番', 'フォルダ', 'Excel名', 'シート名', '更新日時', '選択', '一致明細')
+        labels = [ft.Text(title, size=13) for title in headings]
+        labels[5] = selection_heading
+        self.last_heading = labels[6]
+        self.heading.content = self.columns(labels)
         self.list = ft.ListView(expand=True, spacing=0, build_controls_on_demand=True)
-        self.view = ft.Column([self.toolbar, self.heading, self.list], expand=True, spacing=4, visible=False,
+        self.view = ft.Column([self.toolbar, self.heading, self.list], expand=True, spacing=TOOLBAR_SPACING, visible=False,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.update_tabs()
 
     def update_tabs(self):
-        self.results_tab.label = f'シート一覧（{len(self.results)}）'
+        self.results_tab.label = f'シート検索結果（{len(self.results)}）'
         self.stock_tab.label = f'シートストック（{len(self.items)}）'
 
     def open(self, in_stock):
@@ -57,16 +65,16 @@ class SheetStockView:
 
     @staticmethod
     def columns(controls):
-        return ft.Row([ft.Container(control, width=width, expand=expand) for control, width, expand in
-            zip(controls, (44, None, None, 154, 110, 60, 70), (None, 3, 3, None, None, None, None))], spacing=8)
+        return ft.Row([ft.Container(control, width=width, expand=expand,
+            alignment=ft.Alignment.CENTER if index == 5 else None)
+            for index, (control, width, expand) in enumerate(
+                zip(controls, (44, None, None, 154, 110, 72, 70), (None, 3, 3, None, None, None, None)))], spacing=8)
 
     def render(self):
         self.update_tabs()
         self.add_button.visible = not self.in_stock
         self.remove_button.visible = self.export_button.visible = self.in_stock
-        headings = ('項番', 'フォルダ', 'Excel名', 'シート名', '更新日時', '選択',
-                    '並べ替え' if self.in_stock else '一致明細')
-        self.heading.content = self.columns([ft.Text(title, size=13) for title in headings])
+        self.last_heading.value = '並べ替え' if self.in_stock else '一致明細'
         stored = {stock.sheet_key(item): item for item in self.items}
         self.boxes = {}
         self.list.controls = [self.make_row(number, item, stored) for number, item in enumerate(self.rows(), 1)]
@@ -111,7 +119,7 @@ class SheetStockView:
                     tooltip=str(path.parent)),
             ft.Text(path.name, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, tooltip=str(path)),
             ft.TextButton(ft.Text(item['sheet'], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                          on_click=launch, tooltip=f'{path}\n{item["sheet"]}'),
+                          style=ft.ButtonStyle(padding=0), on_click=launch, tooltip=f'{path}\n{item["sheet"]}'),
             ft.Text(updated, size=12), check, suffix]), padding=6,
             border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)))
 
@@ -119,7 +127,8 @@ class SheetStockView:
         keys = ({stock.sheet_key(item) for item in self.items if item['selected']} if self.in_stock else self.checked)
         for key, checkbox in self.boxes.items():
             checkbox.value = key in keys
-        self.count.value = f'{len(self.rows())}シート / 選択 {len(keys)}シート'
+        self.selection_badge.content.value = str(len(keys))
+        self.selection_badge.visible = bool(keys)
         self.add_button.disabled = self.export_button.disabled = self.remove_button.disabled = not keys or bool(self.load_error)
 
     def select_all(self, value):

@@ -79,6 +79,7 @@ async def run(root):
                 normal.refresh_index_label()
                 assert normal.search_controls.controls[0].controls == [normal.query]
                 assert normal.search_controls.controls[1].controls == [normal.exclude]
+                assert normal.clear_button not in normal.search_controls.controls
                 assert normal.tabs.length == 2
                 normal.query.value = 'abc'
                 normal.caret_end()
@@ -128,9 +129,10 @@ async def run(root):
                 assert scope['reference_actions'].controls[0] is scope['data_settings_button']
                 assert scope['reference_actions'].controls[1].controls == [normal.sync_button, scope['exit_button']]
                 assert normal.search_button.height is None and scope['composite_mode'].search_button.height is None
-                assert scope['mode_row'].controls[0].controls[1].height == 48
+                mode_form = scope['mode_form']
+                assert mode_form.controls[0].controls[1].height == 48
                 assert scope['settings_action_row'] not in scope['mode_row'].controls
-                assert scope['excel_control_row'] not in scope['mode_row'].controls
+                assert scope['excel_control_row'] not in mode_form.controls
                 scope['search_folder_field'].value = str(pdfs)
                 scope['output_folder_field'].value = str(Path(temp) / 'export')
                 assert not normal.results
@@ -243,6 +245,18 @@ async def run(root):
                 normal.exclude.value = 'AL'
                 await normal.search()
                 assert len(normal.results) == 2
+                clear_results = list(normal.results)
+                clear_stock = [dict(item) for item in normal.items]
+                normal.folder_selection = {('nested',)}
+                normal.folder_filter.panel.visible = True
+                normal.query.value = 'F123'
+                normal.exclude.value = 'AL'
+                normal.clear_conditions()
+                assert normal.query.value == normal.exclude.value == ''
+                assert normal.folder_selection == set() and not normal.folder_filter.panel.visible
+                assert normal.results == clear_results and normal.items == clear_stock
+                assert normal.match_count == normal.filtered_count == len(clear_results)
+                assert '絞り込み' not in scope['message'].value
                 normal.exclude.value = ''
                 normal.select_all()
                 assert not normal.selection  # already stacked
@@ -311,7 +325,11 @@ async def run(root):
                 scope['on_mode_change'](None)
                 assert scope['message'].value == ''
                 assert not normal.view.visible and scope['result_area'].visible
-                assert scope['excel_control_row'] in scope['mode_row'].controls
+                assert scope['excel_control_row'] in mode_form.controls
+                for row in scope['excel_control_row'].controls:
+                    field, button = row.controls
+                    assert field.expand
+                    assert mode_form.width - row.spacing - button.width == normal.root_display.width
                 assert scope['folder_settings_row'].controls[0] is normal.root_display
                 assert scope['reference_panel'].content is scope['reference_data'].view
                 scope['message'].value = 'PDF出力完了：88件'
@@ -323,18 +341,30 @@ async def run(root):
                 assert scope['message'].value == normal.load_error
                 normal.load_error = ''
                 assert normal.items == selected
-                for width in (1200, 1920, 1699, 1700):
+                for width in (800, 1000, 1200, 1920, 1699, 1700):
                     page.width = width
                     scope['on_page_resize'](None)
                     assert normal.publish_field.width == max(280, min(620, width - 240))
-                    assert normal.root_display.width == max(400, min(1000, width - 720))
-                    assert scope['excel_control_row'] not in scope['mode_row'].controls
+                    assert normal.root_display.width == max(400, min(1000, width - 792))
+                    assert scope['excel_control_row'] not in mode_form.controls
+                    search_row = mode_form.controls[1]
+                    assert search_row.controls[0] is normal.search_controls
+                    assert mode_form.width - search_row.spacing - search_row.controls[1].width == normal.root_display.width
+                    assert search_row.vertical_alignment == app.ft.CrossAxisAlignment.START
+                    assert search_row.controls[1].height == normal.query.height + normal.exclude.height + normal.search_controls.spacing
+                    assert search_row.controls[1].alignment == app.ft.Alignment.CENTER_LEFT
                     assert not normal.preview_panel.visible
                     assert len(normal.result_table.columns) == 5
                     assert len(normal.stack_table.columns) == len(normal.result_table.columns) + 1
-                    expected_path = min(600, max(450, width - 960))
+                    current_path = min(600, max(450, width - 960))
+                    expected_path = min(900, current_path * 1.5, max(160, width - 525))
                     assert normal.result_table.columns[1].fixed_width == expected_path
                     assert normal.stack_table.columns[1].fixed_width == expected_path
+                    assert normal.result_table.columns[2].label.controls[0].controls[0].value == 'ファイル名'
+                    assert normal.result_table.columns[2].label.controls[0].controls[1] is normal.preview_button
+                    assert normal.stack_table.columns[2].label.controls[0].controls[1] is normal.stack_preview_button
+                    assert normal.result_table.columns[2].label.controls[0].spacing == 14
+                    assert width - expected_path - (46 + 96 + 100 + 16) >= 250
                     name_text = normal.stack_table.rows[0].cells[2].content.content
                     path_text = normal.stack_table.rows[0].cells[1].content.content
                     assert name_text.max_lines == 2 and not name_text.no_wrap
@@ -352,14 +382,49 @@ async def run(root):
                 await normal.toggle_preview()
                 assert normal.preview_panel.visible and normal.preview_listing.visible and not normal.tab_content.visible
                 assert 'Esc 閉じる' in normal.preview_hint.value
-                assert not normal.stock_actions.visible and not normal.result_actions.visible
-                assert not normal.folder_button.visible
-                assert normal.toolbar_actions.controls[-2:] == [normal.preview_hint, normal.preview_button]
+                assert normal.stock_actions.visible and normal.stock_actions.disabled
+                assert not normal.result_actions.visible
+                assert normal.folder_button.visible and normal.folder_button.disabled
+                assert normal.preview_close_button.visible
+                assert normal.preview_heading.controls[2].content.controls[1] is normal.preview_close_button
+                assert normal.preview_heading.controls[2].content.spacing == 14
+                assert normal.preview_hint.visible
+                assert normal.preview_hint_strip.content.controls[1] is normal.preview_hint
+                assert normal.toolbar_actions.controls == [normal.result_actions, normal.stock_actions]
                 assert all(c.style == scope['BUTTON_STYLE_SECONDARY'] for c in normal.stock_actions.controls[:3])
                 assert scope['preview_focus_overlay'].visible and scope['mode_row'].disabled
                 assert normal.preview_index == 0 and normal.preview_panel.width >= 350
-                assert normal.preview_heading.controls[1].width == min(normal.table_path_width() * .75, page.width * .25) * .9
-                assert normal.preview_panel.width > page.width * .40
+                old_panel = max(350, page.width * .40)
+                panel_limit = max(350, page.width - 263 - 440)
+                expected_preview_panel = min(
+                    old_panel + max(0, page.width - old_panel - 263) * .10,
+                    panel_limit)
+                preview_column_width = (page.width - expected_preview_panel - 263) / 2
+                assert normal.preview_heading.controls[1].width == preview_column_width
+                assert normal.preview_heading.controls[2].width == preview_column_width
+                assert all(cell.width == preview_column_width
+                           for cell in normal.preview_path_cells + normal.preview_name_cells)
+                assert normal.preview_panel.width >= page.width * .40
+                assert normal.preview_heading.controls[1].width == normal.preview_heading.controls[2].width
+                assert all(cell.width == normal.preview_heading.controls[1].width
+                           for cell in normal.preview_path_cells + normal.preview_name_cells)
+                assert normal.preview_listing.controls[0] is normal.preview_hint_strip
+                assert normal.preview_hint_strip.height == normal.tab_content.controls[0].padding.top
+                assert normal.preview_panel.margin.top == normal.preview_hint_strip.height
+                assert normal.preview_listing.controls[1].height == normal.result_table.heading_row_height
+                assert normal.toolbar.height == scope['composite_mode'].toolbar.height == scope['table_toolbar'].height
+                page.width = 1200
+                normal.set_preview_layout()
+                heading = normal.preview_heading
+                file_name_header = heading.controls[2].content
+                assert normal.preview_hint_offset.width == (
+                    normal.preview_listing.controls[1].padding.left + 2 * heading.spacing
+                    + sum(cell.width for cell in heading.controls[:2])
+                    + file_name_header.controls[0].width + file_name_header.spacing)
+                assert normal.preview_panel.width <= 1200 - 263 - 440
+                assert normal.preview_heading.controls[1].width == normal.preview_heading.controls[2].width == 220
+                page.width = 1700
+                normal.set_preview_layout()
                 await normal.preview_loop()
                 assert normal.image.visible and Path(normal.image.src).is_file()
                 normal.preview_viewport = 52
@@ -383,6 +448,7 @@ async def run(root):
                 assert not normal.preview_panel.visible and not normal.preview_listing.visible and normal.tab_content.visible
                 assert normal.stock_actions.visible and not normal.result_actions.visible
                 assert not normal.preview_target.visible and not normal.preview_focused
+                assert not normal.preview_close_button.visible
                 assert not scope['preview_focus_overlay'].visible and not scope['mode_row'].disabled
                 normal.tabs.selected_index = 0
                 normal.query.value = 'F123'
@@ -390,7 +456,7 @@ async def run(root):
                 # An already stocked PDF remains ineligible for a second addition.
                 await normal.toggle_preview()
                 assert normal.preview_panel.visible
-                assert not normal.result_actions.visible and not normal.folder_button.visible
+                assert normal.result_actions.visible and normal.result_actions.disabled and normal.folder_button.visible
                 key = logic.path_key(normal.preview_paths[0])
                 assert normal.preview_checks[key].disabled
                 preview_columns = normal.preview_rows[0].content.controls

@@ -10,7 +10,8 @@ import flet_datatable2 as dt2
 import pdf_catalog
 from update_age import format_updated
 from normal_search import StackStore, add_to_stack, file_info, parse_search_query, path_key, search_files
-from normal_preview import NormalPreview
+from normal_preview import HEADING_HEIGHT, FILE_NAME_TITLE_WIDTH, NormalPreview
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING
 from pdf_folder_filter import FolderFilter
 
 
@@ -88,6 +89,7 @@ class NormalMode(NormalPreview):
         self.query.on_change = self.exclude.on_change = self.on_search_text_change
         self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude]),
                                           ft.Row([self.folder_button])], expand=True, spacing=6)
+        self.clear_button = ft.OutlinedButton('条件クリア', on_click=self.clear_conditions)
         self.result_count = ft.Text('検索結果：0件', weight=ft.FontWeight.BOLD)
         self.stack_count = ft.Text('', weight=ft.FontWeight.BOLD)
         self.export_button = ft.Button('PDF出力', on_click=self.export, style=button_style)
@@ -109,15 +111,18 @@ class NormalMode(NormalPreview):
             ft.TextButton('全削除', on_click=self.confirm_clear),
             self.open_button, self.export_button], tight=True, visible=False)
         self.stack_count.visible = False
-        self.toolbar_actions = ft.Row([self.result_actions, self.stock_actions, self.preview_target,
-            self.preview_hint, self.preview_button], alignment=ft.MainAxisAlignment.END, expand=True, wrap=True)
-        self.toolbar = ft.Row([self.result_count, self.stack_count, self.toolbar_actions], spacing=8)
+        self.toolbar_actions = ft.Row([self.result_actions, self.stock_actions],
+            alignment=ft.MainAxisAlignment.END, expand=True, wrap=True)
+        self.toolbar = ft.Row([self.result_count, self.stack_count,
+            ft.Container(self.preview_target, width=1, height=1), self.toolbar_actions],
+            height=TOOLBAR_HEIGHT, spacing=8)
         self.result_tab = ft.Tab(label='検索結果')
         self.stack_tab = ft.Tab(label='ストック')
         self.tab_bar = ft.TabBar(tabs=[self.result_tab, self.stack_tab])
+        tab_padding = ft.Padding(left=6, top=HINT_HEIGHT, right=6, bottom=6)
         self.tab_content = ft.TabBarView(controls=[
-            ft.Container(self.result_listing, padding=6),
-            ft.Container(self.stock_listing, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, padding=6),
+            ft.Container(self.result_listing, padding=tab_padding),
+            ft.Container(self.stock_listing, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, padding=tab_padding),
         ])
         # The preview has a permanent parent outside TabBarView. Swapping the
         # child of a tab page while Flutter is building it can leave it blank.
@@ -127,11 +132,12 @@ class NormalMode(NormalPreview):
                                      weight=ft.FontWeight.BOLD, text_align=ft.TextAlign.CENTER)
         self.preview_panel = ft.Container(content=ft.Column([self.preview_label, self.image],
             expand=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=8, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, visible=False)
+            padding=8, margin=ft.Margin.only(top=HINT_HEIGHT),
+            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, visible=False)
         self.body = ft.Row([self.lists, self.preview_panel], expand=True,
                            vertical_alignment=ft.CrossAxisAlignment.STRETCH)
         self.tabs = ft.Tabs(length=2, selected_index=0, expand=True, on_change=self.on_tab_change,
-            content=ft.Column([self.tab_bar, self.toolbar, self.body], expand=True, spacing=4))
+            content=ft.Column([self.tab_bar, self.toolbar, self.body], expand=True, spacing=TOOLBAR_SPACING))
         self.view = ft.Container(content=self.tabs, expand=True, visible=False)
         self.render()
 
@@ -141,7 +147,7 @@ class NormalMode(NormalPreview):
 
     def resize_settings(self):
         self.publish_field.width = max(280, min(620, (self.page.width or 1400) - 240))
-        self.root_display.width = max(400, min(1000, (self.page.width or 1400) - 720))
+        self.root_display.width = max(400, min(1000, (self.page.width or 1400) - 792))
 
     async def pick_publish(self, event=None):
         if self.busy():
@@ -224,7 +230,7 @@ class NormalMode(NormalPreview):
     @staticmethod
     def new_table():
         return dt2.DataTable2(columns=[ft.DataColumn(ft.Text('PDF'))], rows=[],
-                              fixed_top_rows=1, data_row_height=72, heading_row_height=48,
+                              fixed_top_rows=1, data_row_height=72, heading_row_height=HEADING_HEIGHT,
                               heading_row_color=ft.Colors.SURFACE_CONTAINER_HIGHEST,
                               column_spacing=8, horizontal_margin=8, min_width=620,
                               visible_horizontal_scroll_bar=True, visible_vertical_scroll_bar=True)
@@ -252,12 +258,10 @@ class NormalMode(NormalPreview):
 
     def update_tab_actions(self):
         stock = self.tabs.selected_index == 1
-        show_actions = not self.preview_panel.visible
         self.stack_count.visible = stock
         self.result_count.visible = not stock
-        self.stock_actions.visible = stock and show_actions
-        self.folder_button.visible = show_actions
-        self.result_actions.visible = not stock and show_actions
+        self.stock_actions.visible = stock
+        self.result_actions.visible = not stock
 
     def activate(self, active):
         if not active:
@@ -292,7 +296,11 @@ class NormalMode(NormalPreview):
         self.render()
 
     def table_path_width(self):
-        return min(600, max(450, (self.page.width or 1200) - 960))
+        width = self.page.width or 1200
+        current = min(600, max(450, width - 960))
+        # Keep the file-name heading and its preview control in view at 1200px.
+        available = max(160, width - 525)
+        return min(900, current * 1.5, available)
 
     def report_error(self, exc):
         self.message.value = str(exc)
@@ -399,6 +407,22 @@ class NormalMode(NormalPreview):
         if self.folder_filter.panel.visible:
             self.dismiss_folder_filter()
 
+    def clear_conditions(self, event=None):
+        if self.busy():
+            return
+        self.query.value = ''
+        self.exclude.value = ''
+        self.close_folder_filter()
+        self.folder_selection = set()
+        # The current result rows stay on screen; detach them from the cleared
+        # query/filter cache so the count no longer claims a filter is active.
+        self.folder_matches = None
+        self.loaded_terms = None
+        self.match_count = self.filtered_count = len(self.results)
+        self.render(results_only=True)
+        self.message.value = self.folder_result_message()
+        self.page.update()
+
     def apply_folder_filter(self, selected):
         self.folder_selection = set(selected)
         self.filtered_count, self.results = self.folder_matches.results(selected, PDF_RESULT_LIMIT)
@@ -451,9 +475,10 @@ class NormalMode(NormalPreview):
                 columns.append(('削除', 64))
             columns.append(('選択' if is_stack else '追加', 100))
             table.min_width = sum(width or 360 for _, width in columns) + 16
-            table.columns = [dt2.DataColumn2(self.header(label,
-                (output_count if is_stack else len(self.selection & self.result_keys())) if index == len(columns)-1 else None,
-                ft.Colors.SECONDARY if is_stack else ft.Colors.PRIMARY), fixed_width=width)
+            table.columns = [dt2.DataColumn2(
+                self.file_name_header(is_stack) if label == 'ファイル名' else self.header(label,
+                    (output_count if is_stack else len(self.selection & self.result_keys())) if index == len(columns)-1 else None,
+                    ft.Colors.SECONDARY if is_stack else ft.Colors.PRIMARY), fixed_width=width)
                 for index, (label, width) in enumerate(columns)]
             rows = []
             for number, item in enumerate(items, 1):
@@ -500,6 +525,13 @@ class NormalMode(NormalPreview):
                     cells.append(centered(checkbox))
                 rows.append(ft.DataRow(cells=cells))
             table.rows = rows
+
+    def file_name_header(self, is_stack):
+        button = self.stack_preview_button if is_stack else self.preview_button
+        return ft.Column([
+            ft.Row([ft.Text('ファイル名', size=12, weight=ft.FontWeight.BOLD, width=FILE_NAME_TITLE_WIDTH), button],
+                   spacing=BUTTON_GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        ], spacing=0, tight=True)
 
     @staticmethod
     def stocked_checkbox(checkbox):

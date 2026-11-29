@@ -36,7 +36,7 @@ async def run(root):
             table = scope['table']
             assert table.fixed_top_rows == 1
             assert table.data_row_height >= 72
-            assert scope['table_area'].content is table
+            assert scope['table_area'].content.controls[1].content is table
             await scope['pick_excel_result']([SimpleNamespace(path=str(root / 'tools/fixtures/app_a_excel_test.xlsx'))])
             scope['sheet_dropdown'].value = '基本確認'
             await scope['on_extract_click'](None)
@@ -70,8 +70,25 @@ async def run(root):
                 assert len(second_line) == 1 and second_line[0].no_wrap and second_line[0].max_lines == 1
             preview = scope['bom_preview']
             assert scope['table_header'].alignment == app.ft.MainAxisAlignment.END
-            assert scope['table_toolbar'].alignment == app.ft.Alignment.CENTER_RIGHT
-            assert scope['table_header'].controls[-2:] == [preview.hint, preview.button]
+            assert preview.listing.controls[:2] == [preview.hint_strip, preview.heading]
+            assert preview.hint_strip.height == scope['table_area'].content.controls[0].height
+            assert preview.panel.margin.top == preview.hint_strip.height
+            hint_position = preview.hint_strip.content.controls[-1].content.controls[0]
+            assert hint_position.content is preview.hint
+            assert scope['table_header'].controls == scope['bom_actions']
+            pdf_column = next(column for column in table.columns
+                              if isinstance(column.label, app.ft.Row) and preview.button in column.label.controls)
+            assert pdf_column.label.controls[0].value == '出力PDF'
+            assert pdf_column.label.spacing == 14
+            assert pdf_column.fixed_width is None
+            headings = [''.join(control.value for control in walk(column.label)
+                        if isinstance(control, app.ft.Text) and not control.value.isdigit())
+                        for column in table.columns]
+            assert headings == ['項番', '品名', '材料', '品番/PG名', '数量', 'セル色', '抽出対象',
+                                '検索文字列', '共通', '複数候補', '出力PDF', '重複', '出力'], headings
+            assert {column.label.value: column.fixed_width for column in table.columns
+                    if isinstance(column.label, app.ft.Text) and column.label.value in ('品名', '材料')} == {
+                        '品名': 180, '材料': 224}
             export_group = scope['bom_actions'][-1]
             assert export_group.controls == [scope['pdf_action_state']['export_button'], scope['result_csv_checkbox']]
             preview.key_target.focus = AsyncMock()
@@ -79,9 +96,22 @@ async def run(root):
             closed_rows = list(table.rows)
             await preview.button.on_click(None)
             assert preview.panel.visible and not scope['table_area'].visible
-            assert scope['preview_focus_overlay'].visible and not any(c.visible for c in scope['bom_actions'])
-            assert [c.content.value for c in preview.heading.content.controls] == [
-                '項番', '材料', '品番/PG名', '抽出対象', '出力PDF']
+            assert scope['preview_focus_overlay'].visible and all(c.visible for c in scope['bom_actions'])
+            assert scope['table_header'].disabled and preview.hint.visible
+            assert preview.heading.height == table.heading_row_height
+            preview_columns = preview.heading.content.controls
+            assert [c.content.value for c in preview_columns[:-1]] == [
+                '項番', '品名', '材料', '品番/PG名', '抽出対象']
+            pdf_heading = preview_columns[-1].content
+            assert pdf_heading.controls[0].value == '出力PDF'
+            assert pdf_heading.controls[0].weight == pdf_column.label.controls[0].weight == app.ft.FontWeight.BOLD
+            assert pdf_heading.controls[0].size == pdf_column.label.controls[0].size
+            assert all(column.content.weight == app.ft.FontWeight.BOLD for column in preview_columns[:-1])
+            assert [(c.width, c.expand) for c in preview.hint_strip.content.controls] == [
+                (c.width, c.expand) for c in preview_columns]
+            assert pdf_heading.controls[1] is preview.close_button and pdf_heading.spacing == 14
+            assert hint_position.left == pdf_heading.controls[0].width + pdf_heading.spacing
+            assert preview.list.controls[0].content.controls[1].content.value == current().at[0, '品名']
             assert preview.index == eligible[0] and len(preview.list.controls) == len(df)
             assert 'Esc 閉じる' in preview.hint.value and 'Enter PDFを開く' in preview.hint.value
             await preview.load()
@@ -108,13 +138,14 @@ async def run(root):
             await page.on_keyboard_event(SimpleNamespace(key='Escape'))
             assert not preview.panel.visible and scope['table_area'].visible
             assert not scope['preview_focus_overlay'].visible and all(c.visible for c in scope['bom_actions'])
+            assert not scope['table_header'].disabled and not preview.hint.visible
             assert all(a is b for a, b in zip(closed_rows, table.rows))
             assert current()['出力対象'].equals(selection)
             for _ in range(5):
                 await preview.button.on_click(None)
                 session.get_page_patch()
                 assert len(preview.list.controls) == len(df)
-                await preview.button.on_click(None)
+                await preview.close_button.on_click(None)
                 session.get_page_patch()
                 assert not preview.panel.visible
             box = scope['output_checkboxes'][0]

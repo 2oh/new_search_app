@@ -7223,6 +7223,90 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 
 
 
+【v1.4.14 検索結果とPDFプレビューの画面調整】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.14
+git status -sb
+
+切替後に連絡する。原本への反映後、次の起動確認に進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py
+
+・3モードでPDF列見出しからプレビューを表示し、各操作案内、上下キー、Esc、閉じるボタンを確認する。
+・操作案内の左端がプレビューボタンの左端にそろい、右側のプレビューの上端が見出し行と同じ高さになることを確認する。開閉前後の見出しの高さと縦位置、および3モードの表の上の操作列の高さも確認する。
+・通常の操作ボタンが表示されたままになることを確認する。PDFファイル名モードでは「フォルダで絞り込み」も表示されたままになる。
+・画面の横幅を変え、見出しとデータがそろうこと、複合の使用ASSYが幅に応じて並ぶことを確認する。
+・複合の使用ASSYでは、先頭2桁が同じ車番は行やシートが異なっても同じ色になることを、ダーク・ライトで確認する。
+・構成部品表の通常一覧は「検索文字列」「共通」「複数候補」「出力PDF」の順に並ぶことを確認する。画面幅によっては出力PDF列まで横へスクロールする。
+・複合の部品検索結果とシート検索結果で、タブの結果件数と選択欄のバッジが正しく更新されることを確認する。
+・PDFファイル名と複合で条件をクリアし、各入力・絞り込みが初期値へ戻ることを確認する。
+・検索文字列欄へフォーカスして既存の文字列が全選択になること、部分選択やカーソル位置が別ウィンドウとの切替で維持されることを確認する。
+
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/test_composite_ui.py
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/test_normal_mode.py
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/test_table_layout.py
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+
+設定・ストック・DB・ログ・キャッシュ等がコミット対象に入らないことを確認。note.txt に変更がある場合は、今回のコミットに含める内容かを確認する。
+
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-status
+
+対象外のファイルがステージされていたら、git restore --staged -- <ファイル> でそのファイルをステージから外し、対象を再確認する。
+
+git commit -m "feat: align search results and PDF previews"
+git push -u origin codex/ui-v1.4.14
+
+【4．main統合・タグ】
+git status -sb
+
+作業ツリーがクリーンであることを確認して実行。
+
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.14
+git push origin main
+git tag --list v1.4.14
+git ls-remote --tags origin refs/tags/v1.4.14
+
+リモートの確認コマンドが成功し、ローカル・リモートの両方にタグがない場合に実行。
+
+git tag -a v1.4.14 -m "Release v1.4.14"
+git push origin v1.4.14
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行。
+
+$selftestDir = Join-Path $PWD ('work\v1414-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.14).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.14を確認。
+
+【6．現地へ持っていくもの】
+・原本フォルダの dist\図面PDF検索結合ツール (v1.4.14).exe
+・原本フォルダの COMPOSITE_SETUP.md と RELEASE_NOTES.txt
+
+旧EXEを保管してから配置する。現地の config.json、normal_stack.json、part_stock.json、sheet_stock.json は現地のものを使う。
+今回の範囲ではDBの再作成やバッチEXEの交換は不要。
+
 
 
 

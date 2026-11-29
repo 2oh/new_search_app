@@ -6,10 +6,13 @@ from pathlib import Path
 import flet as ft
 import pandas as pd
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
+from preview_layout import BUTTON_GAP, HINT_HEIGHT
 
 
 ROW_HEIGHT = 58
-HEADINGS = ('項番', '材料', '品番/PG名', '抽出対象', '出力PDF')
+HEADING_HEIGHT = 56
+PDF_TITLE_WIDTH = 50
+HEADINGS = ('項番', '品名', '材料', '品番/PG名', '抽出対象')
 
 
 def text_value(value):
@@ -31,30 +34,47 @@ class BomPreview:
         self.key_repeat = VerticalKeyRepeat(page, self.can_navigate, self.move_preview)
         self.offset = 0
         self.viewport = None
-        self.button = ft.OutlinedButton('PDFプレビューを表示')
+        button_style = ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=8),
+                                     text_style=ft.TextStyle(size=13))
+        self.button = ft.OutlinedButton('PDFプレビューを表示', width=150, height=34, style=button_style)
+        self.close_button = ft.OutlinedButton('PDFプレビューを閉じる', width=150, height=34, style=button_style)
         self.hint = ft.Text('↑↓ 行を移動 ｜ Enter PDFを開く ｜ Esc 閉じる', size=12, visible=False)
         self.key_target = ft.TextField(width=1, height=1, read_only=True, opacity=0, visible=False,
             ignore_up_down_keys=True, enable_interactive_selection=False,
             border=ft.InputBorder.NONE, content_padding=0,
             on_focus=lambda e: setattr(self, 'navigation_focused', True),
             on_blur=lambda e: setattr(self, 'navigation_focused', False))
-        self.heading = ft.Container(self.columns([ft.Text(name, size=13) for name in HEADINGS]),
-            padding=6, height=36, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST)
+        def heading_text(label, width=None):
+            return ft.Text(label, size=12, weight=ft.FontWeight.BOLD, width=width)
+
+        pdf_heading = ft.Row([heading_text('出力PDF', PDF_TITLE_WIDTH), self.close_button],
+            spacing=BUTTON_GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        self.heading = ft.Container(
+            self.columns([*[heading_text(name) for name in HEADINGS], pdf_heading]),
+            padding=6, height=HEADING_HEIGHT, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST)
+        # The hint can extend into the space above the preview on narrow screens.
+        hint_position = ft.Container(self.hint, left=PDF_TITLE_WIDTH + BUTTON_GAP, width=300,
+            height=HINT_HEIGHT, alignment=ft.Alignment.CENTER_LEFT)
+        hint = ft.Stack([hint_position], height=HINT_HEIGHT, clip_behavior=ft.ClipBehavior.NONE)
+        self.hint_strip = ft.Container(self.columns([*[ft.Container() for _ in HEADINGS], hint]),
+            height=HINT_HEIGHT, padding=ft.Padding.symmetric(horizontal=6))
         self.list = ft.ListView(expand=True, padding=0, spacing=0, item_extent=ROW_HEIGHT,
             build_controls_on_demand=True, on_scroll=self.track_scroll)
-        self.listing = ft.Column([self.heading, self.list], spacing=0, visible=False)
+        self.listing = ft.Column([self.hint_strip, self.heading, self.list], spacing=0, visible=False)
         self.label = ft.Text(size=14, color=ft.Colors.PRIMARY, weight=ft.FontWeight.BOLD,
             max_lines=2, overflow=ft.TextOverflow.ELLIPSIS)
         self.open_button = ft.TextButton('PDFを開く', on_click=self.launch, visible=False)
         self.image = ft.Image(src='', fit=ft.BoxFit.CONTAIN, expand=True, visible=False)
         self.panel = ft.Container(ft.Column([ft.Row([ft.Container(self.label, expand=True), self.open_button]),
             self.image], expand=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=8, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, visible=False)
+            padding=8, margin=ft.Margin.only(top=HINT_HEIGHT),
+            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, visible=False)
 
     @staticmethod
     def columns(controls):
-        return ft.Row([ft.Container(control, width=width, expand=2 if width is None else None)
-            for control, width in zip(controls, (42, 104, None, 70, None))], spacing=8)
+        widths = ((36, None), (None, 2), (88, None), (73, None), (54, None), (None, 5))
+        return ft.Row([ft.Container(control, width=width, expand=expand)
+            for control, (width, expand) in zip(controls, widths)], spacing=8)
 
     def bind_keyboard(self):
         previous = self.page.on_keyboard_event
@@ -129,6 +149,7 @@ class BomPreview:
             status = '対象' if eligibility == '可' else eligibility
             status_color = {'可': ft.Colors.GREEN_700, '不可': ft.Colors.RED_700}.get(eligibility)
             rows.append(ft.Container(self.columns([lines(str(index + 1)),
+                lines(text_value(row.get('品名', ''))),
                 lines(text_value(row.get('材料', ''))), lines(identity), lines(status, color=status_color), pdf]),
                 padding=6, height=ROW_HEIGHT, on_click=click,
                 border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT))))
@@ -140,8 +161,7 @@ class BomPreview:
         await self.focus()
 
     def set_visible(self, visible):
-        self.panel.visible = self.listing.visible = self.hint.visible = self.key_target.visible = visible
-        self.button.content = 'PDFプレビューを閉じる' if visible else 'PDFプレビューを表示'
+        self.panel.visible = self.listing.visible = self.key_target.visible = self.hint.visible = visible
         if self.on_visibility:
             self.on_visibility(visible)
 
