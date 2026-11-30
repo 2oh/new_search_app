@@ -11,6 +11,8 @@ import composite_stock as stock
 from composite_desktop import create_sheet_shortcut
 from composite_export import export_parts
 import pdf_catalog
+import specification_catalog
+from specification_filters import SpecificationFilters
 from part_rules import DEFAULT_RULES
 from update_age import format_updated
 from composite_rows import CompositeRows
@@ -26,12 +28,14 @@ SHEET_RESULT_LIMIT = 500
 
 class CompositeMode(CompositeRows):
     def __init__(self, page, normal, *, database=None, stock_path='part_stock.json', rules=DEFAULT_RULES,
-                 button_style=None, selection_style=None):
+                 button_style=None, selection_style=None, specification_database=None):
         self.page, self.normal = page, normal
         self.rules = rules
         self.launcher = ft.UrlLauncher()
         self.launch_directory = tempfile.TemporaryDirectory(prefix='part-sheet-launch-')
         self.database = Path(database) if database else normal.index_database.with_name('bom_catalog.sqlite')
+        self.specification_database = (Path(specification_database) if specification_database else
+                                       self.database.with_name('specification_catalog.sqlite'))
         self.stock_path = Path(stock_path)
         self.results, self.selection, self.items = [], set(), []
         self.catalog = None
@@ -73,10 +77,12 @@ class CompositeMode(CompositeRows):
         self.ids = ft.TextField(label='車番', hint_text='9999', width=170, on_submit=self.search)
         self.start = ft.TextField(label='Excel更新日・開始', hint_text='YYYY-MM-DD', width=175)
         self.end = ft.TextField(label='Excel更新日・終了', hint_text='YYYY-MM-DD', width=175)
+        self.specification = SpecificationFilters(self, self.specification_database)
         self.filters = ft.Container(ft.Column([
             ft.Row([self.folder_button, self.folder_labels], spacing=8),
             ft.Row([self.sheet_button, self.sheet_labels], spacing=8),
             ft.Row([self.ids, self.start, self.end], wrap=True),
+            self.specification.view,
         ], spacing=6), padding=ft.Padding.only(left=210))
         # Filters stay below the entire search/reference row.
         self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude])], spacing=6, expand=True)
@@ -151,6 +157,16 @@ class CompositeMode(CompositeRows):
         self.clear_preview()
         self.render()
 
+    async def sync_sources(self, folder):
+        await self.sync_index(folder)
+        try:
+            await asyncio.to_thread(specification_catalog.sync, folder, self.specification_database)
+        except Exception as exc:
+            return f'仕様DBを取得できませんでした（前回のDBを保持）：{exc}'
+        finally:
+            self.specification.refresh()
+        return ''
+
     def activate(self, active):
         if not active and self.preview_panel.visible:
             self.close_preview()
@@ -193,6 +209,7 @@ class CompositeMode(CompositeRows):
             field.value = ''
         self.folders.clear()
         self.sheets.clear()
+        self.specification.clear()
         self.refresh_filter_labels()
         self.page.update()
 
@@ -285,6 +302,10 @@ class CompositeMode(CompositeRows):
             conditions = dict(contains=self.query.value or '', excludes=self.exclude.value or '',
                               folders=set(self.folders), sheets=set(self.sheets), ids=self.ids.value or '',
                               start=self.start.value or '', end=self.end.value or '')
+            if self.specification.selected:
+                selected = {field: set(values) for field, values in self.specification.selected.items()}
+                conditions['vehicles'] = await asyncio.to_thread(
+                    specification_catalog.matching_vehicles, self.specification_database, selected)
             if sheet_search:
                 rows = await self.run_search_worker(lambda report: model.search_sheets(
                     **conditions, progress=report, max_results=SHEET_RESULT_LIMIT))

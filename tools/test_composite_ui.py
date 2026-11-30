@@ -53,6 +53,43 @@ async def exercise(scope, destination):
     assert composite.tabs.selected_index == 0
     group = composite.results[0]
     assert len(group['pdfs']) == 2 and group['name'] == 'ブラケット'
+    import specification_catalog as spec
+    from openpyxl import Workbook
+    source = destination / spec.SOURCE_NAME
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = spec.SHEET
+    for column, title in spec.HEADERS.items():
+        sheet.cell(2, column, title)
+    for row, (vehicle, maker, width) in enumerate((('0001', '日野', 2300), ('1002', '扶桑', 2500)), 3):
+        for column, value in ((2, vehicle), (6, maker), (18, width)):
+            sheet.cell(row, column, value)
+    workbook.save(source)
+    workbook.close()
+    composite.specification_database = composite.specification.database = destination / 'local-spec.sqlite'
+    spec.build(source, composite.specification_database)
+    composite.specification.toggle()
+    with (patch.object(type(composite.page), 'show_dialog') as show_dialog,
+          patch.object(type(composite.page), 'pop_dialog')):
+        await composite.specification.choose('maker')
+        dialog = show_dialog.call_args.args[0]
+        for checkbox in dialog.content.controls[1].controls:
+            checkbox.value = True
+            checkbox.on_change(SimpleNamespace(control=checkbox))
+        dialog.actions[-1].on_click(None)
+    assert composite.specification.selected == {'maker': {'日野', '扶桑'}}
+    composite.specification.selected['deck_width'] = {'2500'}
+    composite.specification.toggle()  # Folding retains the filters.
+    await composite.search()  # Manual vehicle 0001 and specification vehicle 1002 do not intersect.
+    assert composite.results == []
+    composite.ids.value = ''
+    await composite.search()
+    assert {entry['product_id'] for item in composite.results for entry in item['occurrences']} == {'1002'}
+    composite.clear_conditions()
+    assert not composite.specification.selected
+    composite.ids.value = '0001'
+    composite.query.value = 'SS400'
+    await composite.search()
     normal.query.value = '123'
     await normal.search()
     assert len(normal.results) == 2

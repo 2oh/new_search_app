@@ -29,7 +29,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.18"
+APP_VERSION = "v1.4.19"
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
 OUTPUT_FILENAME_LABEL = APP_VERSION
@@ -3664,7 +3664,7 @@ def main(page: ft.Page):
         input_focus.bind(field, select_all=True)
     for field in (normal_mode.publish_field, output_folder_field):
         input_focus.bind(field)
-    normal_mode.sync_other = composite_mode.sync_index
+    normal_mode.sync_other = composite_mode.sync_sources
     normal_mode.on_pdf_updated = composite_mode.pdf_updated
     normal_mode.publish_field.label = '検索データ配信元フォルダ'
     normal_mode.index_controls.controls = []
@@ -3698,7 +3698,7 @@ def main(page: ft.Page):
             modal=True, title=ft.Text('設定'),
             content=ft.Container(width=normal_mode.publish_field.width, height=min(340, max(260, (page.height or 900)-200)), content=ft.Column([
                 normal_mode.publish_field, full_path, normal_mode.publish_button,
-                ft.Text('PDF索引と構成部品表DBの共通配信元です。変更後は最新データ取得を実行してください。', size=12),
+                ft.Text('PDF索引・構成部品表DB・仕様DBの共通配信元です。変更後は最新データ取得を実行してください。', size=12),
                 ft.Divider(), theme_picker], tight=True, spacing=12, scroll=ft.ScrollMode.AUTO)),
             actions=[ft.TextButton('閉じる', on_click=close_settings)]))
     data_settings_button = ft.OutlinedButton('設定', icon=ft.Icons.SETTINGS_OUTLINED, on_click=open_data_settings, width=112, height=36)

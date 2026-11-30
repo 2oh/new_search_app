@@ -11,8 +11,11 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.composite_fixture import create
 from tools.composite_demo_data import expand_demo
+from openpyxl import Workbook
 import composite_catalog
 import pdf_catalog
+import specification_catalog
+from specification_batch import publish as publish_specification
 
 
 def prepare(destination):
@@ -40,6 +43,21 @@ def prepare(destination):
             document.save(pdfs/name)
     pdf_catalog.ingest(pdfs, destination/'pdf.sqlite')
     pdf_catalog.publish(destination/'pdf.sqlite', publication)
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = specification_catalog.SHEET
+    for column, label in specification_catalog.HEADERS.items():
+        sheet.cell(2, column, label)
+    for row, (vehicle, maker, width) in enumerate((('0001', '日野', 2300), ('1002', '三菱ふそう', 2500),
+                                                 ('1003', '日産ﾃﾞｨｰｾﾞﾙ', 2500)), 3):
+        for column, item in ((2, vehicle), (6, maker), (18, width)):
+            sheet.cell(row, column, item)
+    spec = destination/specification_catalog.SOURCE_NAME
+    workbook.save(spec)
+    workbook.close()
+    database = destination/'specification.sqlite'
+    specification_catalog.build(spec, database)
+    publish_specification(database, publication)
     output = destination/'出力'
     output.mkdir()
     pdf_catalog.save_json(destination/'config.json', dict(search_mode='複合',pdf_index_publish=str(publication),output_folder=str(output)))
@@ -89,6 +107,7 @@ if __name__ == '__main__':
     if args.prepare_only:
         pdf_catalog.sync(destination/'配信元', destination/'local'/'DrawingPdfSearch'/'pdf_catalog.sqlite')
         composite_catalog.sync(destination/'配信元', destination/'local'/'DrawingPdfSearch'/'bom_catalog.sqlite')
+        specification_catalog.sync(destination/'配信元', destination/'local'/'DrawingPdfSearch'/'specification_catalog.sqlite')
         raise SystemExit(0)
     os.environ['LOCALAPPDATA'] = str(destination/'local')
     os.chdir(destination)

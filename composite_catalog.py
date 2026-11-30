@@ -165,12 +165,16 @@ class Catalog:
         self.folders = sorted({r['folder'] for r in self.rows})
         self.sheets = sorted({r['assy'] for r in self.rows})
 
-    def matching_rows(self, *, contains='', excludes='', folders=(), sheets=(), ids='', start='', end='',
+    def matching_rows(self, *, contains='', excludes='', folders=(), sheets=(), ids='', start='', end='', vehicles=None,
                       progress=None, progress_label='明細検索・部品集約'):
         includes, excludes = parse_search_query(contains), parse_search_query(excludes)
         ids = set(filter(None, re.split(r'[\s,、]+', ids.strip())))
         if any(not re.fullmatch('[0-9]{4}', value) for value in ids):
             raise ValueError('車番は4桁の数字を空白またはカンマで区切ってください')
+        if vehicles is not None:
+            allowed = ids & vehicles if ids else vehicles
+        else:
+            allowed = ids or None
         begin, finish = date_bound(start), date_bound(end, True)
         if begin is not None and finish is not None and begin >= finish:
             raise ValueError('元Excel更新日の開始日が終了日より後です')
@@ -182,7 +186,7 @@ class Catalog:
                 continue
             if folders and not any(row['folder'] == f or row['folder'].replace('\\', '/').startswith(f.replace('\\', '/').rstrip('/') + '/') for f in folders):
                 continue
-            if sheets and row['assy'] not in sheets or ids and row['product_id'] not in ids:
+            if sheets and row['assy'] not in sheets or allowed is not None and row['product_id'] not in allowed:
                 continue
             if begin is not None and row['mtime'] < begin or finish is not None and row['mtime'] >= finish:
                 continue

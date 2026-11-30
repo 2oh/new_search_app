@@ -212,7 +212,8 @@ class NormalMode(NormalPreview):
         finally:
             if self.sync_other:
                 other_status = await self.sync_other(folder)
-                # The BOM result is displayed on its own row.
+                if other_status:
+                    self.message.value = other_status
             self.index_controls.disabled = False
             self.set_busy(False)
             self.render()

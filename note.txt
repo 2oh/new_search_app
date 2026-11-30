@@ -7626,6 +7626,75 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 旧EXEを保管してから配置する。既存の設定とストックを引き続き使う。仕様DBの試験バッチは別途の手順で実行する。
 
 
+【v1.4.19 複合検索の車両仕様フィルタ】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.19
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+・複合モードの参照データに「車両仕様」が出て、3車番が取得済みになることを確認する。
+・「仕様条件を表示」からメーカーの「日野」と「扶桑」を選択し、荷台幅で「2500」を選ぶ。
+・含む文字列に「SS400」を入力して検索する。結果の使用ASSYに車番1002が出ることを確認する。
+・手入力の車番に0001を追加すると、結果が0件になることを確認する。
+・仕様条件を折りたたんでも有効で、「条件クリア」で解除できることを確認する。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログ等や、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "feat: filter composite search by vehicle specifications"
+git push -u origin codex/ui-v1.4.19
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.19
+git push origin main
+git tag --list v1.4.19
+git ls-remote --tags origin refs/tags/v1.4.19
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.19 -m "Release v1.4.19"
+git push origin v1.4.19
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1419-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.19).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.19を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.19).exe
+・RELEASE_NOTES.txt、COMPOSITE_SETUP.md、SPECIFICATION_SETUP.md
+
+旧EXEを保管してから配置する。既存の設定とストックを引き続き使う。仕様DBを使う場合は SPECIFICATION_SETUP.md に沿って配信する。
+
+
 
 
 

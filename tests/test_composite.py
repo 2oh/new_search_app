@@ -20,6 +20,13 @@ from openpyxl import load_workbook
 
 
 class CompositeTests(unittest.TestCase):
+    def test_specification_vehicle_intersection_in_part_and_sheet_results(self):
+        for search in (self.catalog.search, self.catalog.search_sheets):
+            self.assertTrue(search(ids='0001', vehicles={'0001', '1002'}))
+            self.assertEqual(search(ids='0001', vehicles={'1002'}), [])
+            self.assertEqual(search(vehicles=set()), [])
+            self.assertTrue(search(ids='0001'))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
