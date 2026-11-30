@@ -128,14 +128,14 @@ class NormalPreview:
             self.preview_path_cells.append(path_cell)
             self.preview_name_cells.append(name_cell)
             return [ft.Container(number, width=ROW_NUMBER_WIDTH), path_cell, name_cell,
-                    ft.Container(date, width=85), ft.Container(check, width=66)]
+                    ft.Container(date, width=85), ft.Container(check, width=66, alignment=ft.Alignment.CENTER)]
 
         self.preview_heading.controls = columns(
             ft.Text('項番'), ft.Text('パス'),
             ft.Row([ft.Text('ファイル名', size=12, weight=ft.FontWeight.BOLD, width=FILE_NAME_TITLE_WIDTH),
                     self.preview_close_button],
                    spacing=BUTTON_GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER), ft.Text('更新日時'),
-            ft.Text('選択' if self.preview_stock else '追加'))
+            self.selection_heading(self.preview_stock))
         boxes = self.selection_boxes[self.preview_stock]
         stacked = {path_key(item['path']) for item in self.items}
         for index, item in enumerate(items):

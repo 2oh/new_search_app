@@ -204,6 +204,13 @@ async def exercise(scope, destination):
         attach.assert_not_called()
     sheets = composite.sheet_stock
     assert [(row['sheet'], row['hits']) for row in sheets.results] == [('ASSY2', 3)]
+    original_sheet = sheets.results[0]
+    ordered_samples = [dict(original_sheet, sheet=name, path=path) for name, path in (
+        ('ASSY1', 'タイプA/a.xlsx'), ('ASSY1', 'タイプB/a.xlsx'),
+        ('ASSY1', 'タイプA/b.xlsx'), ('ASSY2', 'タイプA/a.xlsx'))]
+    sheets.replace_results(list(reversed(ordered_samples)))
+    assert sheets.results == ordered_samples
+    sheets.replace_results([original_sheet])
     sheet_heading = sheets.heading.content.controls[3]
     sheet_link = sheets.list.controls[0].content.controls[3].content
     assert sheet_heading.alignment == ft.Alignment.CENTER_LEFT
@@ -217,7 +224,7 @@ async def exercise(scope, destination):
     import sheet_stock
     assert sheet_stock.load(sheets.path) == sheets.items
     assert len(sheets.items) == 1 and not sheets.checked
-    assert not sheets.selection_badge.visible
+    assert sheets.selection_badge.visible and sheets.selection_badge.content.value == '0'
     assert next(iter(sheets.boxes.values())).disabled
     composite.tabs.selected_index = 3
     composite.on_tab_change()
@@ -365,6 +372,14 @@ async def exercise(scope, destination):
     await composite.choose_sheets()
     assert normal.message.value == previous_message
     scope['page'].pop_dialog()
+    options = {f'ASSY{n:02d}' for n in range(32)}
+    with (patch.object(composite, 'ensure_catalog', new_callable=AsyncMock) as catalog,
+          patch.object(type(composite.page), 'show_dialog') as show_dialog):
+        catalog.return_value = SimpleNamespace(sheets=options)
+        await composite.choose_sheets()
+        listing = show_dialog.call_args.args[0].content.controls[1]
+        assert [[len(column.controls) for column in row.controls] for row in listing.controls] == [[10, 10, 10], [2]]
+        assert listing.controls[-1].controls[0].controls[-1].label == 'ASSY31'
     # Selection is the entire model, not the current viewport.
     composite.stock_view = False
     composite.results = [dict(group,key=str(i)) for i in range(1500)]
@@ -373,6 +388,7 @@ async def exercise(scope, destination):
     row_ids = [id(row) for row in composite.list.controls]
     await composite.invert_selection()
     assert not composite.selection
+    assert composite.selection_badge.visible and composite.selection_badge.content.value == '0'
     assert row_ids == [id(row) for row in composite.list.controls]
     await composite.invert_selection()
     assert len(composite.selection) == 1500

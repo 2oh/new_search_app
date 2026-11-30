@@ -444,6 +444,11 @@ class NormalMode(NormalPreview):
             padding=ft.Padding.symmetric(horizontal=7, vertical=3), border_radius=12,
             bgcolor=color)], spacing=4, alignment=ft.MainAxisAlignment.CENTER)
 
+    def selection_heading(self, is_stack):
+        count = sum(item['selected'] for item in self.items) if is_stack else len(self.selection & self.result_keys())
+        return self.header('選択' if is_stack else '追加', count,
+                           ft.Colors.SECONDARY if is_stack else ft.Colors.PRIMARY)
+
     def folder_label(self, path):
         try:
             relative = os.path.relpath(str(Path(path).parent), self.folder().strip())
@@ -476,11 +481,13 @@ class NormalMode(NormalPreview):
                 columns.append(('削除', 64))
             columns.append(('選択' if is_stack else '追加', 100))
             table.min_width = sum(width or 360 for _, width in columns) + 16
-            table.columns = [dt2.DataColumn2(
-                self.file_name_header(is_stack) if label == 'ファイル名' else self.header(label,
-                    (output_count if is_stack else len(self.selection & self.result_keys())) if index == len(columns)-1 else None,
-                    ft.Colors.SECONDARY if is_stack else ft.Colors.PRIMARY), fixed_width=width)
-                for index, (label, width) in enumerate(columns)]
+            labels = [self.header(label) for label, _ in columns]
+            labels[2] = self.file_name_header(is_stack)
+            labels[-1] = self.selection_heading(is_stack)
+            if is_stack:
+                labels[-2] = ft.Container(labels[-2], alignment=ft.Alignment.CENTER, expand=True)
+            table.columns = [dt2.DataColumn2(label, fixed_width=width)
+                             for label, (_, width) in zip(labels, columns)]
             rows = []
             for number, item in enumerate(items, 1):
                 path = item['path']
@@ -563,10 +570,10 @@ class NormalMode(NormalPreview):
             if self.preview_panel.visible and self.preview_stock == is_stack:
                 for key, checkbox in self.preview_checks.items():
                     checkbox.value = values.get(key, False)
+                badge = self.preview_heading.controls[-1].content.controls[1]
+                badge.content.value = str(sum(values.values()))
             if table.columns:
-                table.columns[-1].label = self.header('選択' if is_stack else '追加',
-                    count if is_stack else len(self.selection & self.result_keys()),
-                    ft.Colors.SECONDARY if is_stack else ft.Colors.PRIMARY)
+                table.columns[-1].label = self.selection_heading(is_stack)
 
     async def save_selection(self, value, key=None):
         if self.busy() or self.load_error:

@@ -27,7 +27,6 @@ class CompositeRows:
         self.heading_assy = ft.Container(ft.Text('使用ASSY', weight=ft.FontWeight.BOLD), width=440)
         selection_heading = self.normal.header('選択', 0)
         self.selection_badge = selection_heading.controls[1]
-        self.selection_badge.visible = False
         pdf_heading = ft.Row([ft.Text('PDF', width=PDF_TITLE_WIDTH), self.preview_button], spacing=BUTTON_GAP)
         self.heading = ft.Row([self.core_columns([
             ft.Text('項番'), ft.Text('品番／PG'), ft.Text('代表品名'), ft.Text('材料'), pdf_heading,
@@ -100,7 +99,6 @@ class CompositeRows:
     def sync_selection(self):
         selected = sum(i['selected'] for i in self.items) if self.stock_view else len(self.selection)
         self.selection_badge.content.value = str(selected)
-        self.selection_badge.visible = selected > 0
         for group in self.groups():
             cached = self.row_cache.get(group['key'])
             if cached:

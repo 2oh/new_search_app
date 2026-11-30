@@ -1,6 +1,7 @@
 """Whole-sheet Excel COM export in a dedicated Excel instance."""
 from contextlib import contextmanager
 from datetime import datetime
+from itertools import count
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -53,6 +54,18 @@ def sheet_output_name(filename, sheet):
     return f'{prefix}_{sheet}' if prefix else sheet
 
 
+def publish_workbook(temporary, folder, stem):
+    for number in count(1):
+        suffix = '' if number == 1 else f'_{number}'
+        output = folder / f'{stem}{suffix}.xlsx'
+        try:
+            # Windows rename refuses an existing destination atomically.
+            os.rename(temporary, output)
+        except FileExistsError:
+            continue
+        return output
+
+
 @contextmanager
 def timed_step(log, name):
     start = perf_counter()
@@ -102,7 +115,7 @@ def _export_sheets(items, folder, report, log, token):
     import win32com.client
     folder = Path(folder).resolve()
     folder.mkdir(parents=True,exist_ok=True)
-    output = folder/f'構成部品表検索_{datetime.now():%Y%m%d_%H%M%S}_{token}.xlsx'
+    stem = f'構成部品表検索_{datetime.now():%Y%m%d_%H%M%S}'
     pythoncom.CoInitialize()
     app = target = None
     staging = None
@@ -178,9 +191,8 @@ def _export_sheets(items, folder, report, log, token):
         with timed_step(log, 'close_output_workbook'):
             target.Close(SaveChanges=False)
         target = None
-        # Windows rename refuses an existing destination.
         with timed_step(log, 'publish_output_file'):
-            os.rename(temporary,output)
+            output = publish_workbook(temporary, folder, stem)
         report('出力完了。Excelを終了しています…')
         return output
     except Exception as exc:

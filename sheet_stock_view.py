@@ -17,14 +17,13 @@ class SheetStockView:
         self.in_stock = False
         self.load_error = ''
         try:
-            self.items = stock.load(self.path)
+            self.items = sorted(stock.load(self.path), key=stock.sort_key)
         except (OSError, ValueError) as exc:
             self.load_error = f'シートストックを読み込めません。保存データを保持します：{exc}'
         self.results_tab = ft.Tab(label='シート検索結果')
         self.stock_tab = ft.Tab(label='シートストック')
         selection_heading = self.owner.normal.header('選択', 0)
         self.selection_badge = selection_heading.controls[1]
-        self.selection_badge.visible = False
         self.add_button = ft.Button('シートをストックへ追加', on_click=self.add, style=button_style)
         self.export_button = ft.Button('シートをExcel出力', on_click=self.export, style=button_style)
         self.remove_button = ft.TextButton('選択シートを削除', on_click=self.confirm_remove)
@@ -55,7 +54,7 @@ class SheetStockView:
             self.owner.message(self.load_error)
 
     def replace_results(self, rows):
-        self.results, self.checked = rows, set()
+        self.results, self.checked = sorted(rows, key=stock.sort_key), set()
         self.update_tabs()
         if self.view.visible:
             self.render()
@@ -74,7 +73,7 @@ class SheetStockView:
         self.update_tabs()
         self.add_button.visible = not self.in_stock
         self.remove_button.visible = self.export_button.visible = self.in_stock
-        self.last_heading.value = '並べ替え' if self.in_stock else '一致明細'
+        self.last_heading.visible = not self.in_stock
         stored = {stock.sheet_key(item): item for item in self.items}
         self.boxes = {}
         self.list.controls = [self.make_row(number, item, stored) for number, item in enumerate(self.rows(), 1)]
@@ -107,11 +106,7 @@ class SheetStockView:
             check = ft.Column([checkbox, ft.Text('ストック済' if already_added else '要更新', size=11)],
                 spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
         suffix = ft.Text(f"{item.get('hits', 0)}件", size=13)
-        if self.in_stock:
-            suffix = ft.Row([ft.IconButton(ft.Icons.ARROW_UPWARD, width=32, icon_size=16,
-                disabled=number == 1, tooltip='上へ', on_click=lambda e: self.move(key, -1)),
-                ft.IconButton(ft.Icons.ARROW_DOWNWARD, width=32, icon_size=16,
-                    disabled=number == len(self.items), tooltip='下へ', on_click=lambda e: self.move(key, 1))], spacing=0)
+        suffix.visible = not self.in_stock
         updated = datetime.fromtimestamp(item['mtime'] / 1_000_000_000).strftime('%Y/%m/%d %H:%M')
         relative = str(Path(item['path']).parent)
         return ft.Container(self.columns([ft.Text(str(number)),
@@ -129,7 +124,6 @@ class SheetStockView:
         for key, checkbox in self.boxes.items():
             checkbox.value = key in keys
         self.selection_badge.content.value = str(len(keys))
-        self.selection_badge.visible = bool(keys)
         self.add_button.disabled = self.export_button.disabled = self.remove_button.disabled = not keys or bool(self.load_error)
 
     def select_all(self, value):
@@ -145,6 +139,7 @@ class SheetStockView:
     def save(self, items, *, rebuild=True):
         if self.owner.normal.busy() or self.load_error:
             return False
+        items = sorted(items, key=stock.sort_key)
         try:
             stock.save(self.path, items)
         except (OSError, ValueError) as exc:
@@ -171,13 +166,6 @@ class SheetStockView:
             self.checked = previous
             self.update_selection()
             self.page.update()
-
-    def move(self, key, offset):
-        items = self.items.copy()
-        index = next((index for index, item in enumerate(items) if stock.sheet_key(item) == key), None)
-        if index is not None and 0 <= index + offset < len(items):
-            items[index], items[index + offset] = items[index + offset], items[index]
-            self.save(items)
 
     def confirm_remove(self, event=None):
         if self.owner.normal.busy() or self.load_error:

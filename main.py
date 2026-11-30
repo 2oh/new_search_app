@@ -20,7 +20,7 @@ from normal_mode import NormalMode
 from composite_mode import CompositeMode
 from bom_preview import BomPreview, HEADING_HEIGHT as BOM_HEADING_HEIGHT
 from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING
-from part_rules import eligible as part_eligible, is_zero_quantity
+from part_rules import eligible as part_eligible, is_zero_quantity, rename_material
 from pdf_catalog import snapshot_paths
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +29,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.17"
+APP_VERSION = "v1.4.18"
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
 OUTPUT_FILENAME_LABEL = APP_VERSION
@@ -732,6 +732,8 @@ def extract_data_from_excel(file_path: str, sheet_name: str, detected_columns: d
     keep_cols = [c for c in ["品番", "PG名", "品名", "材料", "共通", "数量"] if c in sub_df.columns]
     sub_df = sub_df[keep_cols]
 
+    if "材料" in sub_df.columns:
+        sub_df = sub_df.assign(材料=sub_df["材料"].map(rename_material))
     return sub_df
 
 # ========= メイン =========

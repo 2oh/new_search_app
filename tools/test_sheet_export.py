@@ -1,5 +1,6 @@
 """Windows integration test with a dedicated instance of Microsoft Excel."""
 import hashlib
+import re
 from shutil import copy2
 import sys
 from pathlib import Path
@@ -74,6 +75,15 @@ def main():
     assert unique_name('1001_架台', used) == '1001_架台_2'
     with TemporaryDirectory(prefix='sheet-stock-com-') as tmp:
         root = Path(tmp)
+        candidate = root/'same.xlsx'
+        candidate.write_bytes(b'previous')
+        intermediate = root/'intermediate.xlsx'
+        intermediate.write_bytes(b'new')
+        second = sheet_export.publish_workbook(intermediate, root, 'same')
+        assert second.name == 'same_2.xlsx' and second.read_bytes() == b'new'
+        assert candidate.read_bytes() == b'previous'
+        second.unlink()
+        candidate.unlink()
         source = root/'1001 原本.xlsx'
         make_source(source)
         timestamp = source.stat()
@@ -105,7 +115,8 @@ def main():
         assert 'Excelファイルを保存しています…' in messages
         assert messages[-1] == '出力完了。Excelを終了しています…'
         log = log_path.read_text(encoding='utf-8')
-        assert f'[{target.stem.rsplit("_", 1)[-1]}]' in log
+        assert re.fullmatch(r'構成部品表検索_\d{8}_\d{6}', target.stem)
+        assert re.search(r'\[[0-9a-f]{10}\] export start', log)
         assert str(source) not in log and source.name not in log
         steps = ('save_workbook', 'close_output_workbook', 'publish_output_file',
                  'close_source_workbook[1]', 'release_workbook_references',

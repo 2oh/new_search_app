@@ -14,6 +14,11 @@ def sheet_key(item):
     return path_key(source_path(item)), item['sheet'].casefold()
 
 
+def sort_key(item):
+    source = source_path(item)
+    return item['sheet'].casefold(), source.name.casefold(), str(source.parent).casefold()
+
+
 def validate(items):
     if not isinstance(items, list):
         raise ValueError('シートストックの形式が不正です')

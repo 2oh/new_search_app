@@ -233,15 +233,27 @@ class CompositeMode(CompositeRows):
                 self.normal.message.value = previous_message
             self.page.update()
         checked = set(getattr(self, attribute))
-        listing = ft.ListView(height=360, width=520, build_controls_on_demand=True)
+        use_columns = attribute == 'sheets'
+        width = min(900, max(240, (self.page.width or 1400) - 120)) if use_columns else 520
+        columns = min(3, max(1, int(width // 245)))
+        listing = ft.ListView(height=380 if use_columns else 360, width=width, build_controls_on_demand=True)
         def redraw(event=None):
             def change(e, value):
                 if e.control.value:
                     checked.add(value)
                 else:
                     checked.discard(value)
-            listing.controls = [ft.Checkbox(label=value or '（直下）', value=value in checked,
+            boxes = [ft.Checkbox(label=value or '（直下）', value=value in checked,
+                height=36 if use_columns else None,
                 on_change=lambda e, v=value: change(e, v)) for value in options if (find.value or '').casefold() in value.casefold()]
+            if use_columns and columns > 1:
+                block = columns * 10
+                listing.controls = [ft.Row([ft.Column(boxes[start:start + 10], expand=True, spacing=0)
+                    for start in range(offset, min(offset + block, len(boxes)), 10)],
+                    spacing=12, vertical_alignment=ft.CrossAxisAlignment.START)
+                    for offset in range(0, len(boxes), block)]
+            else:
+                listing.controls = boxes
             self.page.update()
         find = ft.TextField(label='選択肢を絞り込み', on_change=redraw)
         def apply(event):

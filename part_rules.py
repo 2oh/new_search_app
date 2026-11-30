@@ -1,5 +1,6 @@
 """Part identity and eligibility rules."""
 import json
+import re
 import string
 
 import pandas as pd
@@ -7,10 +8,15 @@ import pandas as pd
 DEFAULT_RULES = ({'match_type': 'startswith', 'value': '16'},)
 ASCII_ALNUM = string.ascii_letters + string.digits
 FULLWIDTH_ALNUM = str.maketrans(''.join(chr(ord(char) + 0xFEE0) for char in ASCII_ALNUM), ASCII_ALNUM)
+DOMEX = re.compile('DOMEX|ＤＯＭＥＸ', re.IGNORECASE)
+
+
+def rename_material(value):
+    return DOMEX.sub('STRENX', value) if isinstance(value, str) else value
 
 
 def compact_material(value):
-    return ''.join(str(value or '').split()).translate(FULLWIDTH_ALNUM)
+    return rename_material(''.join(str(value or '').split()).translate(FULLWIDTH_ALNUM))
 
 
 def display_material(compact):

@@ -82,6 +82,7 @@ class CompositeTests(unittest.TestCase):
     def test_material_grouping_formats_spaces_and_fullwidth_alnum(self):
         examples = (
             'SUS301L t3.0 #600', 'ＳＵＳ３０１Ｌ　ｔ３.０\t#６００', 'SUS', 'S45C φ20', 'S45C 20',
+            'ＤＯＭＥＸ700 t3', 'STRENX700t3',
         )
         with closing(sqlite3.connect(self.database)) as db, db:
             for part_id, material in enumerate(examples, 1):
@@ -91,7 +92,9 @@ class CompositeTests(unittest.TestCase):
         model = catalog.Catalog(self.database)
         groups = [group for group in model.search() if group['identifier'] == 'U810001']
         self.assertEqual({group['material'] for group in groups},
-                         {'SUS301L t3.0#600', 'SUS', 'S45C φ20', 'S45C20'})
+                         {'SUS301L t3.0#600', 'SUS', 'S45C φ20', 'S45C20', 'STRENX700 t3'})
+        renamed, = model.search(contains='STRENX700')
+        self.assertEqual(len(renamed['occurrences']), 2)
         compact_match, = model.search(contains='SUS301Lt3.0#600')
         self.assertEqual(len(compact_match['occurrences']), 2)
         spaced_match, = model.search(contains='"SUS301L t3.0 #600"')

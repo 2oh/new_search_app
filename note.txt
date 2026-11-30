@@ -7555,6 +7555,77 @@ C:\Users\shini\Documents\ChatGPT\構成部品表関連処理\parts_name_search\d
 既存バッチEXEを控えてから対応版を同名で配置し、従来の設定と起動用CMDを使う。バッチで出力した「ASSY名一覧.xlsx」を見て、必要に応じて配信先に「assy_name_map.csv」を作る。次回の通常バッチで反映される。再ビルドと配置の手順は parts_name_search\README.md の「更新バッチだけを作成して確認する」を参照する。
 
 
+2026/11/30
+
+【v1.4.18 アプリ画面・シート出力の調整】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.18
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py
+
+・複合のシート検索結果とシートストックで、シート名、Excel名、フォルダの順に並ぶことを確認する。
+・シート出力名が「構成部品表検索_yyyymmdd_HHmmss.xlsx」になることを確認する。
+・対象ASSYのダイアログと、PDFファイル名のストックの削除位置を確認する。
+・複合とPDFファイル名で選択0件のバッジが出て、プレビュー中でも個数が変わることを確認する。
+・複合で、同じ品番／PGの DOMEX、STRENX 表記が一つにまとまることを確認する。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログ等や、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "fix: refine sheet lists and selection controls"
+git push -u origin codex/ui-v1.4.18
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.18
+git push origin main
+git tag --list v1.4.18
+git ls-remote --tags origin refs/tags/v1.4.18
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.18 -m "Release v1.4.18"
+git push origin v1.4.18
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1418-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.18).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.18を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.18).exe
+・RELEASE_NOTES.txt と COMPOSITE_SETUP.md
+
+旧EXEを保管してから配置する。既存の設定とストックを引き続き使う。仕様DBの試験バッチは別途の手順で実行する。
+
+
 
 
 

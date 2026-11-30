@@ -436,6 +436,9 @@ async def run(root):
                 assert not divider.control.visible
                 await normal.toggle_preview()
                 assert normal.preview_panel.width == before_drag + 130
+                assert normal.stack_table.columns[-2].label.alignment == app.ft.Alignment.CENTER
+                preview_badge = normal.preview_heading.controls[-1].content.controls[1]
+                assert preview_badge.content.value == str(sum(item['selected'] for item in normal.items))
                 divider.adjustment = 0
                 normal.set_preview_layout()
                 assert normal.preview_heading.controls[1].width == normal.preview_heading.controls[2].width == 220
@@ -458,6 +461,7 @@ async def run(root):
                     assert repeated.await_count == 2
                 await page.on_keyboard_event(SimpleNamespace(key='Enter'))
                 assert normal.items[1]['selected'] and normal.store.load() == normal.items
+                assert preview_badge.content.value == str(sum(item['selected'] for item in normal.items))
                 await page.on_keyboard_event(SimpleNamespace(key='Enter'))
                 assert normal.items == selected
                 await page.on_keyboard_event(SimpleNamespace(key='Escape'))
@@ -474,6 +478,7 @@ async def run(root):
                 await normal.toggle_preview()
                 assert normal.preview_panel.visible
                 assert normal.result_actions.visible and normal.result_actions.disabled and normal.folder_button.visible
+                assert normal.preview_heading.controls[-1].content.controls[1].content.value == '0'
                 key = logic.path_key(normal.preview_paths[0])
                 assert normal.preview_checks[key].disabled
                 preview_columns = normal.preview_rows[0].content.controls
