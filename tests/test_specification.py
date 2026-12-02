@@ -10,22 +10,22 @@ from openpyxl.styles import PatternFill
 
 from pdf_catalog import connect, digest, save_json
 from specification_batch import main
-from specification_catalog import HEADERS, MANIFEST, SHEET, SOURCE_NAME, matching_vehicles, options, sync, validate
+from specification_catalog import FIELDS, HEADERS, KIND, MANIFEST, SHEET, SOURCE_NAME, matching_vehicles, options, sync, validate
 
 
-def make_workbook(path, *, broken_group=False):
+def make_workbook(path, *, duplicate=False):
     book = Workbook()
     sheet = book.active
     sheet.title = SHEET
     for column, header in HEADERS.items():
         sheet.cell(2, column, header)
     cells = {
-        3: {2: '０００１-枝番', 5: 'Ａ社 ﾃｽﾄ', 6: '日産ﾃﾞｨｰｾﾞﾙ', 7: 'ABC', 8: 'ＡＢ１２',
-            9: '１２', 10: 'A型', 11: 'クレーン付', 12: 'ﾃｽﾄ', 18: '２５００', 26: '２０００', 27: '有'},
-        4: {2: '0002', 6: '先頭行を使用するため無視', 8: '無効'},
-        5: {2: '0013' if broken_group else '0003'},
+        3: {2: '０００１-枝番', 5: 'Ａ社 ﾃｽﾄ', 6: '日産ﾃﾞｨｰｾﾞﾙ', 7: 'A B C', 8: '２ＡＢ－ＣＤ－１２',
+            9: '１２', 10: 'A 型', 11: 'ｸﾚｰﾝ付', 12: 'ﾃ ｽﾄ', 18: '２４８５', 26: '２０００', 27: '有'},
+        4: {2: '0002', 6: '扶桑', 8: '無効', 9: '９'},
+        5: {2: '0002' if duplicate else '0013', 8: 'ABC-12'},
         6: {2: '0004', 6: '三菱ふそう', 12: 'ABC', 18: '2500mm'},
-        7: {2: '0005'},
+        7: {},
         8: {2: 6, 6: '日野', 18: 2500},
         9: {2: '0007', 6: 'いすゞ', 18: 2500},
         10: {2: '未採番'},
@@ -58,28 +58,33 @@ class SpecificationBatchTest(unittest.TestCase):
             manifest = json.loads(manifest_text)
             database = share / manifest['file']
             self.assertEqual(manifest['sha256'], digest(database))
-            self.assertEqual(validate(database)['count'], '7')
+            self.assertEqual(validate(database)['count'], '6')
             with connect(database, True) as db:
-                rows = db.execute('SELECT * FROM specifications ORDER BY first_vehicle').fetchall()
-            self.assertEqual([(row['first_vehicle'], row['last_vehicle']) for row in rows],
-                             [('0001', '0003'), ('0004', '0005'), ('0006', None), ('0007', None)])
-            self.assertEqual(tuple(rows[0])[2:], (3, 'Ａ社　テスト', 'ＵＤ', 'ＡＢＣ', 'AB12', '12', 'Ａ型',
-                                                   'クレーン', 'テスト', '2500', '2000', '有り'))
-            self.assertEqual((rows[1]['maker'], rows[1]['deck_width'], rows[1]['crane_jack'],
-                              rows[1]['ladder']), ('扶桑', None, 'ジャッキ', '無し'))
-            self.assertEqual(rows[2]['crane_jack'], 'なし')
-            self.assertEqual(matching_vehicles(database, {'maker': ['ＵＤ', '日野'], 'deck_width': ['2500']}),
-                             {'0001', '0002', '0003', '0006'})
+                rows = db.execute('SELECT * FROM specifications ORDER BY vehicle').fetchall()
+            self.assertEqual([row['vehicle'] for row in rows], ['0001', '0002', '0004', '0006', '0007', '0013'])
+            self.assertNotIn('last_vehicle', rows[0].keys())
+            self.assertEqual(tuple(rows[0])[1:], (3, 'Ａ社テスト', 'ＵＤ', 'ＡＢＣ', 'CD-12', '2AB', '１２', 'Ａ型',
+                                                  'クレーン', 'テスト', '2486', '２０００', '有り'))
+            self.assertIsNone(rows[1]['model_code'])
+            self.assertEqual((rows[2]['maker'], rows[2]['deck_width'], rows[2]['crane_jack'],
+                              rows[2]['ladder']), ('三菱ふそう', None, 'ジャッキ', '無し'))
+            self.assertEqual(rows[3]['crane_jack'], 'なし')
+            self.assertEqual((rows[-1]['model_code'], rows[-1]['emissions']), ('ABC-12', None))
+            self.assertEqual(matching_vehicles(database, {'maker': ['ＵＤ', '日野'], 'deck_width': ['2486', '2500']}),
+                             {'0001', '0006'})
             self.assertEqual(matching_vehicles(database, {'maker': ['該当なし']}), set())
-            self.assertEqual(set(options(database, 'maker')), {'ＵＤ', '扶桑', '日野', 'いすゞ'})
+            self.assertEqual(set(options(database, 'maker')), {'ＵＤ', '三菱ふそう', '日野', 'いすゞ'})
+            self.assertEqual(options(database, 'gvw'), ['９', '１２'])
+            self.assertEqual(options(database, 'emissions'), ['2AB'])
             self.assertIn('R6 / 車番 0004', captured.getvalue())
             self.assertIn('B10', captured.getvalue())
-            self.assertNotIn('H4', captured.getvalue())
+            self.assertIn('H4', captured.getvalue())
+            self.assertNotIn('B7', captured.getvalue())
 
-            make_workbook(source, broken_group=True)
+            make_workbook(source, duplicate=True)
             with redirect_stdout(captured):
                 self.assertEqual(main(['--config', str(config)]), 1)
-            self.assertIn('B5 / 同色グループの車番が連番ではありません', captured.getvalue())
+            self.assertIn('B5 / 車番 0002 が重複しています', captured.getvalue())
             self.assertEqual(manifest_path.read_text(encoding='utf-8'), manifest_text)
             self.assertEqual(list(share.glob('*.sqlite')), [database])
 
@@ -92,6 +97,25 @@ class SpecificationBatchTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '転送検証'):
                 sync(share, local)
             self.assertEqual(local.read_bytes(), before)
+
+    def test_previous_format_is_readable(self):
+        with TemporaryDirectory() as temp:
+            db_path = Path(temp) / 'legacy.sqlite'
+            with connect(db_path) as db, db:
+                db.execute('CREATE TABLE metadata (key TEXT, value TEXT)')
+                db.executemany('INSERT INTO metadata VALUES (?, ?)',
+                               dict(kind=KIND, schema='1', groups='1', count='3',
+                                    updated='2026-11-30T01:02:03').items())
+                fields = ', '.join(f'{field} TEXT' for field in FIELDS if field != 'emissions')
+                db.execute(f'CREATE TABLE specifications (first_vehicle TEXT, last_vehicle TEXT, {fields})')
+                db.execute('INSERT INTO specifications (first_vehicle, last_vehicle, maker, deck_width) '
+                           "VALUES ('0001', '0003', '扶桑', '2485')")
+            self.assertEqual(validate(db_path)['schema'], '1')
+            self.assertEqual(options(db_path, 'emissions'), [])
+            self.assertEqual(options(db_path, 'maker'), ['三菱ふそう'])
+            self.assertEqual(options(db_path, 'deck_width'), ['2486'])
+            self.assertEqual(matching_vehicles(db_path, {'maker': ['三菱ふそう'], 'deck_width': ['2486']}),
+                             {'0001', '0002', '0003'})
 
 
 if __name__ == '__main__':

@@ -75,8 +75,8 @@ class CompositeMode(CompositeRows):
         self.sheet_labels = ft.Row(wrap=True, spacing=4, run_spacing=4, expand=True)
         self.folder_button.width = self.sheet_button.width = 170
         self.ids = ft.TextField(label='車番', hint_text='9999', width=170, on_submit=self.search)
-        self.start = ft.TextField(label='Excel更新日・開始', hint_text='YYYY-MM-DD', width=175)
-        self.end = ft.TextField(label='Excel更新日・終了', hint_text='YYYY-MM-DD', width=175)
+        self.start = ft.TextField(label='Excel更新日・開始', hint_text='YYYY-MM-DD', width=175, on_submit=self.search)
+        self.end = ft.TextField(label='Excel更新日・終了', hint_text='YYYY-MM-DD', width=175, on_submit=self.search)
         self.specification = SpecificationFilters(self, self.specification_database)
         self.filters = ft.Container(ft.Column([
             ft.Row([self.folder_button, self.folder_labels], spacing=8),

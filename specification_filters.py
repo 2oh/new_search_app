@@ -58,7 +58,7 @@ class SpecificationFilters:
             self.owner.message(f'仕様DBを読み込めません：{exc}')
             return
         chosen = set(self.selected.get(field, ()))
-        choices = sorted(choices | chosen)
+        choices = catalog.sort_options(field, choices | chosen)
         listing = ft.ListView(width=440, height=330, build_controls_on_demand=True)
 
         def change(event, value):

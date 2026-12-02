@@ -18,16 +18,17 @@ SOURCE_NAME = 'ｽﾗｲﾄﾞ仕様一覧.xlsx'
 SHEET = '登録詳細一覧'
 MANIFEST = 'spec-latest.json'
 KIND = 'vehicle-specification'
-SCHEMA = '1'
+SCHEMA = '2'
 FIELDS = {
     'customer': 'ユーザー名', 'maker': 'メーカー', 'model': '車種', 'model_code': '車型',
+    'emissions': '排ガス規制',
     'gvw': 'GVW', 'body_type': '架装種別', 'crane_jack': 'クレーンジャッキ有無',
     'crane_jack_maker': 'クレーンジャッキメーカー', 'deck_width': '荷台幅',
     'headboard_width': '鳥居幅', 'ladder': '鳥居はしご有無',
 }
 HEADERS = {2: '架装No.', 5: 'ユーザー名', 6: '車両仕様', 7: '車種', 8: '車型',
            9: 'GVW', 10: '種目', 11: '種目', 18: '荷台幅(mm)', 26: '鳥居幅', 27: 'はしご'}
-MAKERS = {'日産ﾃﾞｨｰｾﾞﾙ': 'ＵＤ', '三菱ふそう': '扶桑'}
+MAKERS = {'日産ﾃﾞｨｰｾﾞﾙ': 'ＵＤ', '扶桑': '三菱ふそう'}
 ASCII_FULL = str.maketrans({chr(n): chr(n + 0xFEE0) for n in range(33, 127)} | {' ': '　'})
 FULL_ASCII = {ord(value): key for key, value in ASCII_FULL.items()}
 HALF_KANA = re.compile(r'[\uff61-\uff9f]+')
@@ -41,7 +42,8 @@ def value(cell):
 
 
 def full_width(text):
-    return HALF_KANA.sub(lambda match: unicodedata.normalize('NFKC', match[0]), text).translate(ASCII_FULL)
+    compact = ''.join(text.split())
+    return HALF_KANA.sub(lambda match: unicodedata.normalize('NFKC', match[0]), compact).translate(ASCII_FULL)
 
 
 def vehicle_number(cell):
@@ -54,31 +56,30 @@ def vehicle_number(cell):
     return None
 
 
-def fill_color(cell):
-    fill = cell.fill
-    if fill is None or fill.patternType is None:
-        return None
-    color = fill.fgColor
-    return color.type, color.value, color.tint
-
-
 def row_values(row, row_number, number, warn):
-    def validated(column, pattern):
-        cell = row[column - 1]
-        raw = value(cell)
+    def validated(column, pattern, *, preserve=False):
+        raw = value(row[column - 1])
         normalized = raw.translate(FULL_ASCII)
         if normalized and not re.fullmatch(pattern, normalized):
             warn(f'{get_column_letter(column)}{row_number} / 車番 {number} / 想定外の値 {raw!r}')
             return None
-        return normalized or None
+        return (raw if preserve else normalized) or None
 
     customer, maker, model = (value(row[i]) for i in (4, 5, 6))
     body, crane_flag, crane_maker = (value(row[i]) for i in (9, 10, 11))
+    model_code = validated(8, r'[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*')
+    emissions = None
+    if model_code and model_code.startswith('2') and model_code[3:4] == '-':
+        emissions, model_code = model_code[:3], model_code[4:]
+    crane = full_width(crane_flag) == 'クレーン付'
+    deck_width = validated(18, r'[0-9]+', preserve=True)
+    if deck_width and deck_width.translate(FULL_ASCII) == '2485':
+        deck_width = '2486'
     return (full_width(customer) or None, MAKERS.get(maker, maker or None), full_width(model) or None,
-            validated(8, r'[a-zA-Z0-9]+'), validated(9, r'[0-9]+'), full_width(body) or None,
-            'クレーン' if crane_flag == 'クレーン付' else ('ジャッキ' if crane_maker else 'なし'),
-            full_width(crane_maker) or None, validated(18, r'[0-9]+'), validated(26, r'[0-9]+'),
-            '有り' if '有' in value(row[26]) else '無し')
+            model_code, emissions, validated(9, r'[0-9]+', preserve=True), full_width(body) or None,
+            'クレーン' if crane else ('ジャッキ' if crane_maker else 'なし'), full_width(crane_maker) or None,
+            deck_width, validated(26, r'[0-9]+', preserve=True),
+            '有り' if '有' in full_width(value(row[26])) else '無し')
 
 
 def source_records(source, warn):
@@ -88,36 +89,22 @@ def source_records(source, warn):
         rows = sheet.iter_rows(min_row=2, max_col=27)
         headers = next(rows, ())
         for column, expected in HEADERS.items():
-            if len(headers) < column or value(headers[column - 1]) != expected:
+            allowed = (expected, '架装番号') if column == 2 else (expected,)
+            if len(headers) < column or value(headers[column - 1]) not in allowed:
                 raise ValueError(f'{get_column_letter(column)}2 の見出しが {expected!r} と一致しません')
 
-        group = None
         seen = set()
         for row_number, row in enumerate(rows, start=3):
             cell = row[1]
             number = vehicle_number(cell)
-            color = fill_color(cell)
             if number is None:
-                if value(cell):
+                if any(value(entry) for entry in row):
                     warn(f'B{row_number} / 車番の先頭4桁を取得できません / 元の値 {value(cell)!r}')
-                if group is not None:
-                    yield group
-                    group = None
                 continue
             if number in seen:
                 raise ValueError(f'B{row_number} / 車番 {number} が重複しています')
             seen.add(number)
-            if group is not None and color is not None and color == group[2]:
-                last = group[1] or group[0]
-                if int(number) != int(last) + 1:
-                    raise ValueError(f'B{row_number} / 同色グループの車番が連番ではありません: {last}, {number}')
-                group = group[0], number, color, group[3], group[4]
-            else:
-                if group is not None:
-                    yield group
-                group = number, None, color, row_number, row_values(row, row_number, number, warn)
-        if group is not None:
-            yield group
+            yield number, row_number, *row_values(row, row_number, number, warn)
     finally:
         book.close()
 
@@ -134,29 +121,38 @@ def build(source, database, warn=lambda message: None):
     with connect(database) as db, db:
         db.execute('CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
         columns = ', '.join(f'{name} TEXT' for name in FIELDS)
-        db.execute(f'CREATE TABLE specifications (first_vehicle TEXT PRIMARY KEY, last_vehicle TEXT, '
+        db.execute(f'CREATE TABLE specifications (vehicle TEXT PRIMARY KEY NOT NULL, '
                    f'source_row INTEGER NOT NULL, {columns})')
-        placeholders = ', '.join('?' for _ in range(3 + len(FIELDS)))
-        db.executemany(f'INSERT INTO specifications VALUES ({placeholders})',
-                       ((first, last, row, *values) for first, last, _, row, values in records))
-        count = sum(int(last or first) - int(first) + 1 for first, last, *_ in records)
+        placeholders = ', '.join('?' for _ in range(2 + len(FIELDS)))
+        db.executemany(f'INSERT INTO specifications VALUES ({placeholders})', records)
         info = dict(kind=KIND, schema=SCHEMA, source=str(source), sheet=SHEET,
                     updated=datetime.now().astimezone().isoformat(timespec='seconds'),
-                    count=str(count), groups=str(len(records)))
+                    count=str(len(records)))
         db.executemany('INSERT INTO metadata VALUES (?, ?)', info.items())
+    return info
+
+
+def metadata(db):
+    info = dict(db.execute('SELECT key, value FROM metadata'))
+    if info.get('kind') != KIND or info.get('schema') not in ('1', SCHEMA):
+        raise ValueError('仕様DBの形式に対応していません')
     return info
 
 
 def validate(database):
     with connect(database, True) as db:
-        info = dict(db.execute('SELECT key, value FROM metadata'))
-        if info.get('kind') != KIND or info.get('schema') != SCHEMA:
-            raise ValueError('仕様DBの形式に対応していません')
+        info = metadata(db)
         if db.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
             raise ValueError('仕様DBの整合性検証に失敗しました')
-        groups, count = db.execute('SELECT COUNT(*), SUM(CAST(COALESCE(last_vehicle, first_vehicle) AS INTEGER) '
-                                   '- CAST(first_vehicle AS INTEGER) + 1) FROM specifications').fetchone()
-        if not groups or groups != int(info['groups']) or count != int(info['count']):
+        if info['schema'] == '1':
+            groups, count = db.execute('SELECT COUNT(*), SUM(CAST(COALESCE(last_vehicle, first_vehicle) AS INTEGER) '
+                                       '- CAST(first_vehicle AS INTEGER) + 1) FROM specifications').fetchone()
+            if groups != int(info['groups']):
+                raise ValueError('仕様DBのグループ数が一致しません')
+        else:
+            db.execute(f'SELECT vehicle, source_row, {", ".join(FIELDS)} FROM specifications LIMIT 0')
+            count = db.execute('SELECT COUNT(*) FROM specifications').fetchone()[0]
+        if not count or count != int(info['count']):
             raise ValueError('仕様DBの車番数が一致しません')
         datetime.fromisoformat(info['updated'])
     return info
@@ -197,26 +193,46 @@ def sync(folder, database):
     return True
 
 
-def options(database, field):
+def field_expression(schema, field):
     if field not in FIELDS:
         raise ValueError(f'不明な仕様項目: {field}')
+    if schema == '1':
+        return {
+            'emissions': 'NULL',
+            'maker': "CASE maker WHEN '扶桑' THEN '三菱ふそう' ELSE maker END",
+            'deck_width': "CASE deck_width WHEN '2485' THEN '2486' ELSE deck_width END",
+        }.get(field, field)
+    return field
+
+
+def sort_options(field, values):
+    if field in ('gvw', 'deck_width', 'headboard_width'):
+        return sorted(values, key=lambda value: (int(value.translate(FULL_ASCII)), value))
+    return sorted(values)
+
+
+def options(database, field):
     with connect(database, True) as db:
-        return [row[0] for row in db.execute(f'SELECT DISTINCT {field} FROM specifications '
-                                            f'WHERE {field} IS NOT NULL ORDER BY {field}')]
+        expression = field_expression(metadata(db)['schema'], field)
+        values = [row[0] for row in db.execute(f'SELECT DISTINCT {expression} AS option FROM specifications '
+                                               'WHERE option IS NOT NULL ORDER BY option')]
+    return sort_options(field, values)
 
 
 def matching_vehicles(database, conditions):
     """OR within a field and AND across fields; return four-character IDs."""
-    clauses, args = [], []
-    for field, selected in conditions.items():
-        if field not in FIELDS:
-            raise ValueError(f'不明な仕様項目: {field}')
-        if selected:
-            placeholders = ', '.join('?' for _ in selected)
-            clauses.append(f'{field} IN ({placeholders})')
-            args.extend(selected)
-    where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
     with connect(database, True) as db:
+        schema = metadata(db)['schema']
+        clauses, args = [], []
+        for field, selected in conditions.items():
+            expression = field_expression(schema, field)
+            if selected:
+                placeholders = ', '.join('?' for _ in selected)
+                clauses.append(f'{expression} IN ({placeholders})')
+                args.extend(selected)
+        where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
+        if schema == SCHEMA:
+            return {row[0] for row in db.execute(f'SELECT vehicle FROM specifications{where}', args)}
         rows = db.execute(f'SELECT first_vehicle, last_vehicle FROM specifications{where}', args)
         return {f'{number:04d}' for first, last in rows
                 for number in range(int(first), int(last or first) + 1)}

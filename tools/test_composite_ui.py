@@ -77,7 +77,7 @@ async def exercise(scope, destination):
             checkbox.value = True
             checkbox.on_change(SimpleNamespace(control=checkbox))
         dialog.actions[-1].on_click(None)
-    assert composite.specification.selected == {'maker': {'日野', '扶桑'}}
+    assert composite.specification.selected == {'maker': {'日野', '三菱ふそう'}}
     composite.specification.selected['deck_width'] = {'2500'}
     composite.specification.toggle()  # Folding retains the filters.
     await composite.search()  # Manual vehicle 0001 and specification vehicle 1002 do not intersect.

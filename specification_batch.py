@@ -54,7 +54,7 @@ def main(argv=None):
             database = Path(temp) / 'specification.sqlite'
             info = build(source, database, logger.warning)
             target = publish(database, paths['publish'])
-        logger.info('公開完了：%s / 車番 %s 件・仕様 %s 件', target.name, info['count'], info['groups'])
+        logger.info('公開完了：%s / 車番 %s 件', target.name, info['count'])
         return 0
     except Exception:
         logger.exception('仕様データの更新・公開に失敗しました。前回の公開版を維持します。')

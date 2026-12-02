@@ -52,6 +52,8 @@ def prepare(destination):
                                                  ('1003', '日産ﾃﾞｨｰｾﾞﾙ', 2500)), 3):
         for column, item in ((2, vehicle), (6, maker), (18, width)):
             sheet.cell(row, column, item)
+    sheet['H4'] = '２ＡＢ－ＣＤ－１２'
+    sheet['K4'] = 'ｸﾚｰﾝ付'
     spec = destination/specification_catalog.SOURCE_NAME
     workbook.save(spec)
     workbook.close()
