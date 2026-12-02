@@ -13,7 +13,7 @@ from composite_desktop import create_sheet_shortcut
 from composite_export import export_parts
 import pdf_catalog
 import specification_catalog
-from specification_filters import SpecificationFilters
+from specification_filters import SpecificationFilters, choose_values
 from part_rules import DEFAULT_RULES
 from update_age import format_updated
 from composite_rows import CompositeRows
@@ -72,24 +72,25 @@ class CompositeMode(CompositeRows):
         self.query = ft.TextField(label='含む文字列', hint_text='空白区切りでAND検索（例："ab c"）', expand=True, on_submit=self.search)
         self.exclude = ft.TextField(label='除く文字列', hint_text='いずれかを含む明細を除外', expand=True, on_submit=self.search)
         self.progress = ft.ProgressBar(value=None, visible=False, width=140)
-        self.search_button = ft.Button('検索', on_click=self.search)
+        self.search_button = ft.Button('検索', width=76, on_click=self.search)
         self.clear_button = ft.OutlinedButton('条件クリア', on_click=self.clear_conditions)
-        self.folder_button = ft.OutlinedButton('対象種別：すべて', on_click=self.choose_folders)
-        self.sheet_button = ft.OutlinedButton('対象ASSY：すべて', on_click=self.choose_sheets)
-        self.folder_labels = ft.Row(wrap=True, spacing=4, run_spacing=4, expand=True)
-        self.sheet_labels = ft.Row(wrap=True, spacing=4, run_spacing=4, expand=True)
-        self.folder_button.width = self.sheet_button.width = 170
         self.ids = ft.TextField(label='車番', hint_text='9999', width=170, on_submit=self.search)
-        self.start = ft.TextField(label='Excel更新日・開始', hint_text='YYYY-MM-DD', width=175, on_submit=self.search)
-        self.end = ft.TextField(label='Excel更新日・終了', hint_text='YYYY-MM-DD', width=175, on_submit=self.search)
+        self.start = ft.TextField(label='更新日・開始', hint_text='YYYY-MM-DD', tooltip='元Excelの更新日・開始',
+                                  text_size=13, content_padding=ft.Padding.symmetric(horizontal=6, vertical=10),
+                                  on_submit=self.search)
+        self.end = ft.TextField(label='更新日・終了', hint_text='YYYY-MM-DD', tooltip='元Excelの更新日・終了',
+                                text_size=13, content_padding=ft.Padding.symmetric(horizontal=6, vertical=10),
+                                on_submit=self.search)
         self.specification = SpecificationFilters(self, self.specification_database)
-        self.filters = ft.Container(ft.Column([
-            ft.Row([self.folder_button, self.folder_labels], spacing=8),
-            ft.Row([self.sheet_button, self.sheet_labels], spacing=8),
-            ft.Row([self.ids, self.start, self.end], wrap=True),
-            self.specification.view,
-        ], spacing=6), padding=ft.Padding.only(left=210))
-        # Filters stay below the entire search/reference row.
+        self.condition_controls = {}
+        self.conditions_button = ft.OutlinedButton('条件設定', on_click=self.open_conditions, width=160)
+        self.conditions_active_style = ft.ButtonStyle(
+            bgcolor={ft.ControlState.DEFAULT: ft.Colors.AMBER_400, ft.ControlState.HOVERED: ft.Colors.AMBER_300},
+            color=ft.Colors.BLACK, padding=ft.Padding.symmetric(horizontal=8, vertical=4))
+        self.filter_actions = ft.Row([self.conditions_button, self.search_button], spacing=6)
+        self.filters = ft.Container(ft.Row([self.ids, self.start, self.end, self.filter_actions], spacing=6,
+                                           wrap=True, alignment=ft.MainAxisAlignment.END))
+        self.resize_filter_row(400)
         self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude])], spacing=6, expand=True)
         self.preview_button = ft.OutlinedButton(SHOW_PDF_PREVIEW, on_click=self.toggle_preview, height=34)
         self.preview_hint = ft.Text('↑↓ 部品 ｜ Esc 閉じる', size=12, visible=False)
@@ -208,16 +209,78 @@ class CompositeMode(CompositeRows):
         return cleared
 
     async def choose_folders(self, event=None):
-        await self.choose('folders', '対象種別', self.folder_button)
+        await self.choose('folders', '対象種別')
 
     async def choose_sheets(self, event=None):
-        await self.choose('sheets', '対象ASSY', self.sheet_button)
+        await self.choose('sheets', '対象ASSY')
+
+    def resize_filter_row(self, right_edge):
+        vehicle_width, date_width, button_width = 62, 91, 136
+        gaps = 3 * self.filters.content.spacing
+        search_width = self.search_button.width + self.filter_actions.spacing
+        minimum = vehicle_width + 2 * date_width + button_width + gaps + search_width
+        indent = min(210, max(0, right_edge - minimum))
+        spare = max(0, right_edge - indent - minimum)
+        self.filters.width = right_edge
+        self.filters.padding = ft.Padding.only(left=indent)
+        self.ids.width = vehicle_width + min(58, int(spare / 5))
+        self.start.width = self.end.width = date_width + min(54, int(spare / 4))
+        self.conditions_button.width = max(button_width, right_edge - indent - self.ids.width
+                                           - 2 * self.start.width - gaps - search_width)
+        self.filter_actions.width = self.conditions_button.width + search_width
+
+    def open_conditions(self, event=None):
+        if self.normal.busy() or self.preview_panel.visible:
+            return
+        controls = {}
+        self.condition_controls = controls
+        has_specification = self.specification.database.is_file()
+
+        def field_row(key, title, handler, *, disabled=False):
+            labels = ft.Row(wrap=True, spacing=4, run_spacing=4, expand=True)
+            controls[key] = labels
+            return ft.Row([ft.OutlinedButton(title, width=200, on_click=handler, disabled=disabled), labels],
+                          spacing=8, vertical_alignment=ft.CrossAxisAlignment.START)
+
+        def specification_handler(field):
+            async def pick(event):
+                await self.specification.choose(field)
+            return pick
+
+        def dismissed(event=None):
+            if self.condition_controls is controls:
+                self.condition_controls = {}
+
+        def close(event):
+            dismissed()
+            self.page.pop_dialog()
+
+        rows = [field_row('folders', '対象種別', self.choose_folders),
+                field_row('sheets', '対象ASSY', self.choose_sheets), ft.Divider()]
+        if not has_specification:
+            rows.append(ft.Text('仕様DB未取得。配信後に「最新データ取得」を実行してください。', size=12))
+        fields = specification_catalog.FIELDS
+        display_order = dict.fromkeys(('customer', 'maker', 'model', 'emissions', 'model_code', *fields))
+        rows.extend(field_row(field, fields[field], specification_handler(field), disabled=not has_specification)
+                    for field in display_order)
+        self.refresh_filter_labels()
+        width = min(1100, max(420, (self.page.width or 1400) - 140))
+        height = min(620, max(210, (self.page.height or 800) - 210))
+        self.page.show_dialog(ft.AlertDialog(modal=True, title=ft.Text('条件設定'), on_dismiss=dismissed,
+            content=ft.Column(rows, width=width, height=height, spacing=6, scroll=ft.ScrollMode.AUTO),
+            actions=[ft.TextButton('絞り込みをクリア', on_click=self.clear_filter_choices),
+                     ft.Button('閉じる', on_click=close)]))
 
     def clear_conditions(self, event=None):
         if self.normal.busy() or self.preview_panel.visible:
             return
         for field in (self.query, self.exclude, self.ids, self.start, self.end):
             field.value = ''
+        self.clear_filter_choices()
+
+    def clear_filter_choices(self, event=None):
+        if self.normal.busy() or self.preview_panel.visible:
+            return
         self.folders.clear()
         self.sheets.clear()
         self.specification.clear()
@@ -225,24 +288,26 @@ class CompositeMode(CompositeRows):
         self.page.update()
 
     def refresh_filter_labels(self):
-        for attribute, title, button, labels in [
-                ('folders', '対象種別', self.folder_button, self.folder_labels),
-                ('sheets', '対象ASSY', self.sheet_button, self.sheet_labels)]:
-            values = getattr(self, attribute)
-            button.content = f'{title}：{len(values)}件' if values else f'{title}：すべて'
-            def remove(event, attribute=attribute, value=None):
-                if self.normal.busy():
-                    return
-                getattr(self, attribute).discard(value)
+        fields = {'folders': self.folders, 'sheets': self.sheets, **self.specification.selected}
+        count = sum(bool(values) for values in fields.values())
+        self.conditions_button.content = f'条件設定（{count}項目）' if count else '条件設定'
+        self.conditions_button.style = self.conditions_active_style if count else None
+        for key, labels in self.condition_controls.items():
+            values = fields.get(key, set())
+
+            def remove(event, field=key, choice_set=values, value=None):
+                choice_set.discard(value)
+                if not choice_set:
+                    self.specification.selected.pop(field, None)
                 self.refresh_filter_labels()
                 self.page.update()
             labels.controls = [ft.Chip(label=ft.Text(value or '（直下）', size=13),
                 on_delete=lambda e, value=value, remove=remove: remove(e, value=value))
-                for value in sorted(values)]
+                for value in specification_catalog.sort_options(key, values)]
             labels.visible = bool(values)
 
-    async def choose(self, attribute, title, button):
-        if self.normal.busy():
+    async def choose(self, attribute, title):
+        if self.normal.busy() or self.preview_panel.visible:
             return
         previous_message = self.normal.message.value
         failed = False
@@ -260,43 +325,11 @@ class CompositeMode(CompositeRows):
             if not failed:
                 self.normal.message.value = previous_message
             self.page.update()
-        checked = set(getattr(self, attribute))
-        use_columns = attribute == 'sheets'
-        width = min(900, max(240, (self.page.width or 1400) - 120)) if use_columns else 520
-        columns = min(3, max(1, int(width // 245)))
-        listing = ft.ListView(height=380 if use_columns else 360, width=width, build_controls_on_demand=True)
-        def redraw(event=None):
-            def change(e, value):
-                if e.control.value:
-                    checked.add(value)
-                else:
-                    checked.discard(value)
-            boxes = [ft.Checkbox(label=value or '（直下）', value=value in checked,
-                height=36 if use_columns else None,
-                on_change=lambda e, v=value: change(e, v)) for value in options if (find.value or '').casefold() in value.casefold()]
-            if use_columns and columns > 1:
-                block = columns * 10
-                listing.controls = [ft.Row([ft.Column(boxes[start:start + 10], expand=True, spacing=0)
-                    for start in range(offset, min(offset + block, len(boxes)), 10)],
-                    spacing=12, vertical_alignment=ft.CrossAxisAlignment.START)
-                    for offset in range(0, len(boxes), block)]
-            else:
-                listing.controls = boxes
-            self.page.update()
-        find = ft.TextField(label='選択肢を絞り込み', on_change=redraw)
-        def apply(event):
-            setattr(self, attribute, checked)
+        def apply(values):
+            setattr(self, attribute, values)
             self.refresh_filter_labels()
-            self.page.pop_dialog()
-            self.page.update()
-        def reset(event):
-            checked.clear()
-            redraw()
-        dialog = ft.AlertDialog(title=ft.Text(title + '（複数選択・未選択はすべて）'),
-            content=ft.Column([find, listing], tight=True), actions=[ft.TextButton('選択解除', on_click=reset),
-            ft.TextButton('キャンセル', on_click=lambda e: self.page.pop_dialog()), ft.Button('適用', on_click=apply)])
-        self.page.show_dialog(dialog)
-        redraw()
+        choose_values(self.page, title, options, getattr(self, attribute), apply,
+                      max_columns=5 if attribute == 'sheets' else 1)
 
     async def search(self, event=None):
         if self.normal.busy():

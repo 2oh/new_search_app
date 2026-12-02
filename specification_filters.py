@@ -1,4 +1,4 @@
-"""Vehicle-specification filters for composite search."""
+"""Multi-select dialogs used by the composite search condition panel."""
 import asyncio
 
 import flet as ft
@@ -6,48 +6,64 @@ import flet as ft
 import specification_catalog as catalog
 
 
+def choose_values(page, title, options, selected, apply_values, *, max_columns=1, empty_label='（直下）'):
+    selected = set(selected)
+    width = min(1100, max(240, (page.width or 1400) - 120)) if max_columns > 1 else 440
+    columns = min(max_columns, max(1, int(width // 200)))
+    listing = ft.ListView(width=width, height=380 if columns > 1 else 330, build_controls_on_demand=True)
+
+    def change(event, value):
+        if event.control.value:
+            selected.add(value)
+        else:
+            selected.discard(value)
+
+    def draw(event=None):
+        needle = (find.value or '').casefold()
+        boxes = [ft.Checkbox(label=value or empty_label, value=value in selected, height=36 if columns > 1 else None,
+                             on_change=lambda e, v=value: change(e, v))
+                 for value in options if needle in (value or empty_label).casefold()]
+        if not boxes:
+            listing.controls = [ft.Text('該当する選択肢がありません')]
+        elif columns == 1:
+            listing.controls = boxes
+        else:
+            block = columns * 10
+            listing.controls = [ft.Row([ft.Column(boxes[start:min(start + 10, offset + block)], expand=True, spacing=0)
+                for start in range(offset, offset + block, 10)], spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.START) for offset in range(0, len(boxes), block)]
+        page.update()
+
+    find = ft.TextField(label='選択肢を絞り込み', on_change=draw)
+
+    def apply(event):
+        apply_values(selected)
+        page.pop_dialog()
+        page.update()
+
+    def clear(event):
+        selected.clear()
+        draw()
+
+    page.show_dialog(ft.AlertDialog(modal=True, title=ft.Text(title + '（複数選択・未選択はすべて）'),
+        content=ft.Column([find, listing], tight=True), actions=[ft.TextButton('選択解除', on_click=clear),
+        ft.TextButton('キャンセル', on_click=lambda e: page.pop_dialog()), ft.Button('適用', on_click=apply)]))
+    draw()
+
+
 class SpecificationFilters:
     def __init__(self, owner, database):
-        self.owner, self.page, self.database = owner, owner.page, database
+        self.owner, self.database = owner, database
         self.selected = {}
-        self.toggle_button = ft.OutlinedButton('仕様条件を表示', on_click=self.toggle, width=170)
-        self.summary = ft.Text(size=12)
-        self.buttons = {field: ft.OutlinedButton(label, width=220,
-            on_click=self.pick_handler(field)) for field, label in catalog.FIELDS.items()}
-        self.fields = ft.Row(list(self.buttons.values()), wrap=True, spacing=6, run_spacing=6, visible=False)
-        self.view = ft.Column([ft.Row([self.toggle_button, self.summary], wrap=True), self.fields], spacing=6)
-        self.refresh()
-
-    def pick_handler(self, field):
-        async def pick(event):
-            await self.choose(field)
-        return pick
 
     def refresh(self):
-        self.toggle_button.content = '仕様条件を閉じる' if self.fields.visible else '仕様条件を表示'
-        for field, button in self.buttons.items():
-            selected = self.selected.get(field, ())
-            label = catalog.FIELDS[field]
-            button.content = f'{label}（{len(selected)}）' if selected else label
-            button.tooltip = '、'.join(sorted(selected)) or None
-        if self.selected:
-            self.summary.value = f'仕様条件 {len(self.selected)}項目'
-        else:
-            self.summary.value = '仕様DB未取得' if not self.database.is_file() else '仕様条件なし'
-        self.summary.tooltip = '\n'.join(f'{catalog.FIELDS[field]}：{"、".join(sorted(values))}'
-                                         for field, values in self.selected.items()) or None
+        self.owner.refresh_filter_labels()
 
     def clear(self):
         self.selected.clear()
-        self.refresh()
-
-    def toggle(self, event=None):
-        self.fields.visible = not self.fields.visible
-        self.refresh()
-        self.page.update()
 
     async def choose(self, field):
-        if self.owner.normal.busy():
+        if self.owner.normal.busy() or self.owner.preview_panel.visible:
             return
         if not self.database.is_file():
             self.owner.message('仕様DBは未取得です。配信後に「最新データ取得」を実行してください。')
@@ -57,42 +73,15 @@ class SpecificationFilters:
         except Exception as exc:
             self.owner.message(f'仕様DBを読み込めません：{exc}')
             return
-        chosen = set(self.selected.get(field, ()))
-        choices = catalog.sort_options(field, choices | chosen)
-        listing = ft.ListView(width=440, height=330, build_controls_on_demand=True)
+        selected = self.selected.get(field, set())
+        choices = catalog.sort_options(field, choices | selected)
 
-        def change(event, value):
-            if event.control.value:
-                chosen.add(value)
-            else:
-                chosen.discard(value)
-
-        def draw(event=None):
-            needle = (find.value or '').casefold()
-            listing.controls = [ft.Checkbox(label=value, value=value in chosen,
-                                            on_change=lambda e, v=value: change(e, v))
-                                for value in choices if needle in value.casefold()]
-            if not listing.controls:
-                listing.controls = [ft.Text('該当する選択肢がありません')]
-            self.page.update()
-
-        find = ft.TextField(label='選択肢を絞り込み', on_change=draw)
-
-        def apply(event):
-            if chosen:
-                self.selected[field] = chosen
+        def apply(values):
+            if values:
+                self.selected[field] = values
             else:
                 self.selected.pop(field, None)
             self.refresh()
-            self.page.pop_dialog()
-            self.page.update()
 
-        def clear(event):
-            chosen.clear()
-            draw()
-
-        dialog = ft.AlertDialog(modal=True, title=ft.Text(catalog.FIELDS[field] + '（複数選択）'),
-            content=ft.Column([find, listing], tight=True), actions=[ft.TextButton('選択解除', on_click=clear),
-            ft.TextButton('キャンセル', on_click=lambda e: self.page.pop_dialog()), ft.Button('適用', on_click=apply)])
-        self.page.show_dialog(dialog)
-        draw()
+        columns = 3 if field in ('model', 'gvw', 'deck_width', 'headboard_width') else 1
+        choose_values(self.owner.page, catalog.FIELDS[field], choices, selected, apply, max_columns=columns)

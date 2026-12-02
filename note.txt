@@ -7835,6 +7835,75 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 旧EXEを保管してから配置する。既存の設定とストックを引き続き使う。仕様DB形式はv1.4.20と共通。仕様バッチはv1.4.20で作成したものを使う。
 
 
+【v1.4.22 複合検索の条件設定ダイアログ】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.22
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+・複合のメイン画面に車番・Excel更新日・「条件設定」が1行で表示されることを確認する。
+・「条件設定」から対象種別、対象ASSY、メーカー、荷台幅等を選ぶ。ダイアログ内に×付きラベルが表示され、閉じるとボタンの色と設定済み項目数が変わることを確認する。
+・排ガス規制が車型の直前にあり、設定ありの「条件設定（○項目）」が黄色で1行表示されることを確認する。その右に「検索」があり、「検索」の右端が「除く文字列」の右端に揃うことを確認する。
+・メーカー「日野」「三菱ふそう」と荷台幅「2500」を選び、ほかの絞り込みを解除して「SS400」を検索する。使用ASSYにF1002が出ることを確認する。
+・個別ラベルの×と「絞り込みをクリア」で選択を解除でき、後者ではメイン画面の文字列・車番・更新日が維持されることを確認する。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログ等や、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "feat: consolidate composite search filters"
+git push -u origin codex/ui-v1.4.22
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.22
+git push origin main
+git tag --list v1.4.22
+git ls-remote --tags origin refs/tags/v1.4.22
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.22 -m "Release v1.4.22"
+git push origin v1.4.22
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1422-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.22).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.22を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.22).exe
+・RELEASE_NOTES.txt、COMPOSITE_SETUP.md、SPECIFICATION_SETUP.md
+
+旧EXEを保管してから配置する。既存の設定とストックを引き続き使う。仕様DB形式はv1.4.20と共通。仕様バッチはv1.4.20で作成したものを使う。
+
+
 
 
 3. **Fletを更新**

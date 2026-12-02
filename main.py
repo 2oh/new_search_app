@@ -29,7 +29,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.21"
+APP_VERSION = "v1.4.22"
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
 OUTPUT_FILENAME_LABEL = APP_VERSION
@@ -991,12 +991,12 @@ def main(page: ft.Page):
         bom_active = mode_dropdown.value == '構成部品表'
         composite_active = mode_dropdown.value == '複合'
         manual_field = composite_mode.search_controls if composite_active else normal_mode.search_controls
-        search_button = composite_mode.search_button if composite_active else normal_mode.search_button
         clear_button = composite_mode.clear_button if composite_active else normal_mode.clear_button
-        indicator = composite_mode.progress if composite_active else normal_mode.search_indicator
+        search_actions = ([composite_mode.progress] if composite_active else
+                          [normal_mode.search_indicator, normal_mode.search_button])
         mode_form.controls = [
             ft.Column([mode_dropdown] + ([] if bom_active else [ft.Row(
-                [indicator, search_button], height=search_field_height, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                search_actions, height=search_field_height, vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 alignment=ft.MainAxisAlignment.END, spacing=8)]), spacing=6, width=200),
             excel_control_row if bom_active else ft.Row([
                 manual_field, ft.Container(clear_button, width=mode_action_width,
@@ -1005,6 +1005,7 @@ def main(page: ft.Page):
         ]
         # The top folder field ends at the same point as the entry fields, before the action buttons.
         mode_form.width = normal_mode.root_display.width + mode_action_gap + mode_action_width
+        composite_mode.resize_filter_row(normal_mode.root_display.width)
         set_excel_ui_enabled(bom_active)
 
         normal_active = mode_dropdown.value == "PDFファイル名"
@@ -3784,6 +3785,7 @@ def main(page: ft.Page):
     def on_page_resize(e):
         normal_mode.resize_settings()
         mode_form.width = normal_mode.root_display.width + mode_action_gap + mode_action_width
+        composite_mode.resize_filter_row(normal_mode.root_display.width)
         if mode_dropdown.value == "PDFファイル名":
             normal_mode.resize()
             page.update()

@@ -43,6 +43,20 @@ async def exercise(scope, destination):
     assert search_row.vertical_alignment == ft.CrossAxisAlignment.START
     assert search_row.controls[1].height == composite.query.height + composite.exclude.height + composite.search_controls.spacing
     assert search_row.controls[1].alignment == ft.Alignment.CENTER_LEFT
+    filters = composite.filters
+    assert filters.width == normal.root_display.width
+    assert mode_form.controls[0].controls[1].controls == [composite.progress]
+    assert composite.filter_actions.controls == [composite.conditions_button, composite.search_button]
+    assert filters.content.alignment == ft.MainAxisAlignment.END
+    for width in (400, 608, 1000):
+        composite.resize_filter_row(width)
+        assert composite.conditions_button.width >= 136
+        total_width = filters.padding.left + sum(control.width for control in filters.content.controls) + 3 * filters.content.spacing
+        if width == 400:
+            assert total_width > width and filters.content.wrap and composite.filter_actions.width < width
+        else:
+            assert total_width == width
+    composite.resize_filter_row(normal.root_display.width)
     assert composite.view.visible and not normal.view.visible and not scope['result_area'].visible
     assert [o.key for o in scope['mode_dropdown'].options] == ['PDFファイル名','複合','構成部品表']
     composite.ids.value = '0001'
@@ -96,18 +110,34 @@ async def exercise(scope, destination):
     composite.vehicle_specs = {}
     composite.row_cache.clear()
     composite.render()
-    composite.specification.toggle()
     with (patch.object(type(composite.page), 'show_dialog') as show_dialog,
           patch.object(type(composite.page), 'pop_dialog')):
+        composite.open_conditions()
+        panel = show_dialog.call_args.args[0]
+        assert panel.title.value == '条件設定'
+        names = [row.controls[0].content for row in panel.content.controls if isinstance(row, ft.Row)]
+        assert names.index('排ガス規制') + 1 == names.index('車型')
         await composite.specification.choose('maker')
         dialog = show_dialog.call_args.args[0]
         for checkbox in dialog.content.controls[1].controls:
             checkbox.value = True
             checkbox.on_change(SimpleNamespace(control=checkbox))
         dialog.actions[-1].on_click(None)
-    assert composite.specification.selected == {'maker': {'日野', '三菱ふそう'}}
-    composite.specification.selected['deck_width'] = {'2500'}
-    composite.specification.toggle()  # Folding retains the filters.
+        assert [chip.label.value for chip in composite.condition_controls['maker'].controls] == ['三菱ふそう', '日野']
+        assert composite.conditions_button.content == '条件設定（1項目）'
+        assert composite.conditions_button.style is not None
+        assert composite.conditions_button.style.bgcolor[ft.ControlState.DEFAULT] == ft.Colors.AMBER_400
+        await composite.specification.choose('deck_width')
+        dialog = show_dialog.call_args.args[0]
+        column = dialog.content.controls[1].controls[0].controls[0]
+        checkbox = next(box for box in column.controls if box.label == '2500')
+        checkbox.value = True
+        checkbox.on_change(SimpleNamespace(control=checkbox))
+        dialog.actions[-1].on_click(None)
+        assert composite.conditions_button.content == '条件設定（2項目）'
+        panel.actions[-1].on_click(None)
+    assert composite.specification.selected == {'maker': {'日野', '三菱ふそう'}, 'deck_width': {'2500'}}
+    assert not composite.condition_controls
     await composite.search()  # Manual vehicle 0001 and specification vehicle 1002 do not intersect.
     assert composite.results == []
     composite.ids.value = ''
@@ -444,17 +474,20 @@ async def exercise(scope, destination):
         open_mock.assert_awaited_once()
         assert open_mock.call_args.args[0].endswith('.lnk')
     previous_message = normal.message.value
+    composite.open_conditions()
     await composite.choose_sheets()
     assert normal.message.value == previous_message
-    scope['page'].pop_dialog()
-    options = {f'ASSY{n:02d}' for n in range(32)}
+    chooser = scope['page'].pop_dialog()
+    assert chooser.title.value.startswith('対象ASSY')
+    assert scope['page'].pop_dialog().title.value == '条件設定'
+    options = {f'ASSY{n:02d}' for n in range(52)}
     with (patch.object(composite, 'ensure_catalog', new_callable=AsyncMock) as catalog,
           patch.object(type(composite.page), 'show_dialog') as show_dialog):
         catalog.return_value = SimpleNamespace(sheets=options)
         await composite.choose_sheets()
         listing = show_dialog.call_args.args[0].content.controls[1]
-        assert [[len(column.controls) for column in row.controls] for row in listing.controls] == [[10, 10, 10], [2]]
-        assert listing.controls[-1].controls[0].controls[-1].label == 'ASSY31'
+        assert [[len(column.controls) for column in row.controls] for row in listing.controls] == [[10]*5, [2, 0, 0, 0, 0]]
+        assert listing.controls[-1].controls[0].controls[-1].label == 'ASSY51'
     # Selection is the entire model, not the current viewport.
     composite.stock_view = False
     composite.results = [dict(group,key=str(i)) for i in range(1500)]
@@ -550,7 +583,8 @@ async def exercise(scope, destination):
     assert scope['reference_data'].texts[1].value == '原本直接参照'
     assert '取得' in composite.sync_status.value
     await serialized_row_lifecycle(destination)
-    return ['composite grouping and filters', 'part stock persistence', 'multiple PDF links',
+    return ['composite grouping and filters', 'nested filter dialogs, clear scope and five-column ASSY',
+            'part stock persistence', 'multiple PDF links',
             'preview toggle', 'PDF candidate keyboard and mouse navigation', '1500 parts select all', 'source sheet dispatch',
             'row reuse on selection and preview toggle', 'keyboard navigation preserves selection',
             'late preview discarded after close', 'distinct workbook ASSY links',
@@ -607,12 +641,16 @@ async def serialized_row_lifecycle(destination):
             assert mode.active_key is None
         mode.folders = {'A', 'B'}
         mode.sheets = {'ASSY1', 'ASSY2'}
-        mode.refresh_filter_labels()
-        assert [c.label.value for c in mode.folder_labels.controls] == ['A', 'B']
-        mode.folder_labels.controls[0].on_delete(None)
+        mode.open_conditions()
+        assert [c.label.value for c in mode.condition_controls['folders'].controls] == ['A', 'B']
+        mode.condition_controls['folders'].controls[0].on_delete(None)
         assert mode.folders == {'B'} and mode.sheets == {'ASSY1', 'ASSY2'}
         for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end):
             field.value = 'previous'
+        mode.clear_filter_choices()
+        assert mode.conditions_button.content == '条件設定' and mode.conditions_button.style is None
+        assert all(field.value == 'previous' for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end))
+        session.page.pop_dialog()
         mode.clear_conditions()
         assert not mode.folders and not mode.sheets
         assert not any(field.value for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end))
