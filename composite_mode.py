@@ -1,5 +1,6 @@
 """Composite search: row filters, part grouping, optional PDF preview and stock."""
 import asyncio
+import sqlite3
 import tempfile
 from copy import deepcopy
 from datetime import datetime
@@ -44,6 +45,10 @@ class CompositeMode(CompositeRows):
         except Exception:
             # Keep the mode available if the local DB has to be acquired again.
             self.assy_aliases = {}
+        try:
+            self.vehicle_specs = specification_catalog.vehicle_details(self.specification_database)
+        except (OSError, ValueError, sqlite3.Error):
+            self.vehicle_specs = {}
         self.load_error = ''
         try:
             self.items = stock.load(self.stock_path)
@@ -160,7 +165,12 @@ class CompositeMode(CompositeRows):
     async def sync_sources(self, folder):
         await self.sync_index(folder)
         try:
-            await asyncio.to_thread(specification_catalog.sync, folder, self.specification_database)
+            changed = await asyncio.to_thread(specification_catalog.sync, folder, self.specification_database)
+            if changed:
+                self.vehicle_specs = await asyncio.to_thread(
+                    specification_catalog.vehicle_details, self.specification_database)
+                self.row_cache.clear()
+                self.render()
         except Exception as exc:
             return f'仕様DBを取得できませんでした（前回のDBを保持）：{exc}'
         finally:
@@ -190,6 +200,7 @@ class CompositeMode(CompositeRows):
         if aliases == self.assy_aliases:
             return False
         self.assy_aliases = aliases
+        self.sheet_stock.resort()
         cleared = bool(self.sheets)
         self.sheets.clear()
         self.refresh_filter_labels()

@@ -54,6 +54,8 @@ def prepare(destination):
             sheet.cell(row, column, item)
     sheet['H4'] = '２ＡＢ－ＣＤ－１２'
     sheet['K4'] = 'ｸﾚｰﾝ付'
+    for row, body_type in enumerate(('ｽﾗｲﾄﾞ', 'ｾﾙﾌ', '平ﾎﾞﾃﾞｰ'), 3):
+        sheet.cell(row, 10, body_type)
     spec = destination/specification_catalog.SOURCE_NAME
     workbook.save(spec)
     workbook.close()

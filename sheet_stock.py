@@ -14,9 +14,11 @@ def sheet_key(item):
     return path_key(source_path(item)), item['sheet'].casefold()
 
 
-def sort_key(item):
+def sort_key(item, aliases):
     source = source_path(item)
-    return item['sheet'].casefold(), source.name.casefold(), str(source.parent).casefold()
+    original = item['sheet']
+    return (aliases.get(original, original).casefold(), source.name.casefold(),
+            str(source.parent).casefold(), original.casefold())
 
 
 def validate(items):

@@ -54,6 +54,7 @@ async def exercise(scope, destination):
     group = composite.results[0]
     assert len(group['pdfs']) == 2 and group['name'] == 'ブラケット'
     import specification_catalog as spec
+    from specification_batch import publish as publish_spec
     from openpyxl import Workbook
     source = destination / spec.SOURCE_NAME
     workbook = Workbook()
@@ -64,10 +65,37 @@ async def exercise(scope, destination):
     for row, (vehicle, maker, width) in enumerate((('0001', '日野', 2300), ('1002', '扶桑', 2500)), 3):
         for column, value in ((2, vehicle), (6, maker), (18, width)):
             sheet.cell(row, column, value)
+    sheet['J3'] = 'ｽﾗｲﾄﾞ'
+    sheet['J4'] = 'ｾﾙﾌ'
     workbook.save(source)
     workbook.close()
     composite.specification_database = composite.specification.database = destination / 'local-spec.sqlite'
-    spec.build(source, composite.specification_database)
+    built = destination / 'built-spec.sqlite'
+    spec.build(source, built)
+    publication = destination / 'spec-share'
+    publish_spec(built, publication)
+    with patch.object(composite, 'sync_index', new_callable=AsyncMock):
+        assert await composite.sync_sources(publication) == ''
+    assert composite.vehicle_specs == {'0001': ('日野', 'スライド'), '1002': ('三菱ふそう', 'セルフ')}
+    original_occurrence = group['occurrences'][0]
+    same_sheet = dict(original_occurrence, path=str(destination/'second.xlsx'), product_id='1002')
+    missing = dict(original_occurrence, path=str(destination/'third.xlsx'), product_id='1003')
+    assy, _ = composite.assy_cell(dict(group, occurrences=[original_occurrence, same_sheet, missing]), True)
+    *sections, collapse = assy.content.controls
+    assert collapse.content == '折りたたむ'
+    sections = [line.content.controls for line in sections]
+    base = composite.assy_aliases.get(original_occurrence['sheet'], original_occurrence['sheet'])
+    assert [row[0].value for row in sections] == [f'{base}（スライド）', f'{base}（セルフ）', base]
+    assert all(row[0].max_lines == 1 for row in sections)
+    links = [row[1].controls[0].controls[0] for row in sections]
+    assert [link.content.value for link in links] == ['H0001', 'F1002', '1003']
+    with patch.object(composite, 'open_occurrence', new_callable=AsyncMock) as opened:
+        await links[1].on_click(None)
+        assert opened.call_args.args[0] == same_sheet
+    # Keep the remaining regressions independent of the optional specification snapshot.
+    composite.vehicle_specs = {}
+    composite.row_cache.clear()
+    composite.render()
     composite.specification.toggle()
     with (patch.object(type(composite.page), 'show_dialog') as show_dialog,
           patch.object(type(composite.page), 'pop_dialog')):
@@ -247,6 +275,16 @@ async def exercise(scope, destination):
         ('ASSY1', 'タイプA/b.xlsx'), ('ASSY2', 'タイプA/a.xlsx'))]
     sheets.replace_results(list(reversed(ordered_samples)))
     assert sheets.results == ordered_samples
+    composite.replace_assy_aliases({'ASSY1': 'Z', 'ASSY2': 'A'})
+    assert sheets.results == [ordered_samples[-1], *ordered_samples[:-1]]
+    assert sheets.list.controls[0].content.controls[3].content.content.value == 'ASSY2'
+    saved_items = sheets.items
+    sheets.items = [dict(row, selected=index == 3) for index, row in enumerate(ordered_samples)]
+    sheets.resort()
+    assert [row['sheet'] for row in sheets.items] == ['ASSY2', 'ASSY1', 'ASSY1', 'ASSY1']
+    assert [row['selected'] for row in sheets.items] == [True, False, False, False]
+    sheets.items = saved_items
+    composite.replace_assy_aliases({})
     sheets.replace_results([original_sheet])
     sheet_heading = sheets.heading.content.controls[3]
     sheet_link = sheets.list.controls[0].content.controls[3].content

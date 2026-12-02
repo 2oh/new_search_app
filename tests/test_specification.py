@@ -10,7 +10,7 @@ from openpyxl.styles import PatternFill
 
 from pdf_catalog import connect, digest, save_json
 from specification_batch import main
-from specification_catalog import FIELDS, HEADERS, KIND, MANIFEST, SHEET, SOURCE_NAME, matching_vehicles, options, sync, validate
+from specification_catalog import FIELDS, HEADERS, KIND, MANIFEST, SHEET, SOURCE_NAME, matching_vehicles, options, sync, validate, vehicle_details
 
 
 def make_workbook(path, *, duplicate=False):
@@ -76,6 +76,7 @@ class SpecificationBatchTest(unittest.TestCase):
             self.assertEqual(set(options(database, 'maker')), {'ＵＤ', '三菱ふそう', '日野', 'いすゞ'})
             self.assertEqual(options(database, 'gvw'), ['９', '１２'])
             self.assertEqual(options(database, 'emissions'), ['2AB'])
+            self.assertEqual(vehicle_details(database)['0001'], ('ＵＤ', 'Ａ型'))
             self.assertIn('R6 / 車番 0004', captured.getvalue())
             self.assertIn('B10', captured.getvalue())
             self.assertIn('H4', captured.getvalue())
@@ -116,6 +117,9 @@ class SpecificationBatchTest(unittest.TestCase):
             self.assertEqual(options(db_path, 'deck_width'), ['2486'])
             self.assertEqual(matching_vehicles(db_path, {'maker': ['三菱ふそう'], 'deck_width': ['2486']}),
                              {'0001', '0002', '0003'})
+            self.assertEqual(vehicle_details(db_path), {number: ('三菱ふそう', None)
+                             for number in ('0001', '0002', '0003')})
+            self.assertEqual(vehicle_details(db_path.with_name('missing.sqlite')), {})
 
 
 if __name__ == '__main__':

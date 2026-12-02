@@ -17,7 +17,7 @@ class SheetStockView:
         self.in_stock = False
         self.load_error = ''
         try:
-            self.items = sorted(stock.load(self.path), key=stock.sort_key)
+            self.items = self.ordered(stock.load(self.path))
         except (OSError, ValueError) as exc:
             self.load_error = f'シートストックを読み込めません。保存データを保持します：{exc}'
         self.results_tab = ft.Tab(label='シート検索結果')
@@ -54,13 +54,22 @@ class SheetStockView:
             self.owner.message(self.load_error)
 
     def replace_results(self, rows):
-        self.results, self.checked = sorted(rows, key=stock.sort_key), set()
+        self.results, self.checked = self.ordered(rows), set()
         self.update_tabs()
         if self.view.visible:
             self.render()
 
     def rows(self):
         return self.items if self.in_stock else self.results
+
+    def ordered(self, rows):
+        return sorted(rows, key=lambda item: stock.sort_key(item, self.owner.assy_aliases))
+
+    def resort(self):
+        self.results = self.ordered(self.results)
+        self.items = self.ordered(self.items)
+        if self.view.visible:
+            self.render()
 
     @staticmethod
     def columns(controls):
@@ -139,7 +148,7 @@ class SheetStockView:
     def save(self, items, *, rebuild=True):
         if self.owner.normal.busy() or self.load_error:
             return False
-        items = sorted(items, key=stock.sort_key)
+        items = self.ordered(items)
         try:
             stock.save(self.path, items)
         except (OSError, ValueError) as exc:

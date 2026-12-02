@@ -219,6 +219,21 @@ def options(database, field):
     return sort_options(field, values)
 
 
+def vehicle_details(database):
+    """Return maker and body type by the same four-digit IDs used in BOM search."""
+    if not Path(database).is_file():
+        return {}
+    with connect(database, True) as db:
+        schema = metadata(db)['schema']
+        maker = field_expression(schema, 'maker')
+        if schema == SCHEMA:
+            return {vehicle: (name, body) for vehicle, name, body in db.execute(
+                f'SELECT vehicle, {maker}, body_type FROM specifications')}
+        rows = db.execute(f'SELECT first_vehicle, last_vehicle, {maker}, body_type FROM specifications')
+        return {f'{number:04d}': (name, body) for first, last, name, body in rows
+                for number in range(int(first), int(last or first) + 1)}
+
+
 def matching_vehicles(database, conditions):
     """OR within a field and AND across fields; return four-character IDs."""
     with connect(database, True) as db:

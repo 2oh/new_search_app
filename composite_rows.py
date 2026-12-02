@@ -10,9 +10,10 @@ from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_SPACING, PreviewDivi
 
 PDF_TITLE_WIDTH = 30
 ASSY_NAME_WIDTH = 110
-ASSY_LABEL_WIDTH = 48
+ASSY_LABEL_WIDTH = 52
 ASSY_LABEL_GAP = 4
 ASSY_LINE_HEIGHT = 34
+MAKER_PREFIX = {'いすゞ': 'I', 'ＵＤ': 'U', '日野': 'H', '三菱ふそう': 'F'}
 
 
 class CompositeRows:
@@ -23,6 +24,7 @@ class CompositeRows:
         self.scroll_offset = 0
         self.viewport_height = 400
         self.assy_columns = 3
+        self.assy_name_width = ASSY_NAME_WIDTH
         self.list.on_scroll = self.on_list_scroll
         self.heading_assy = ft.Container(ft.Text('使用ASSY', weight=ft.FontWeight.BOLD), width=440)
         selection_heading = self.normal.header('選択', 0)
@@ -209,19 +211,22 @@ class CompositeRows:
                 continue
             seen.add(source)
             original = occurrence['sheet']
-            sheets.setdefault(self.assy_aliases.get(original, original), []).append(occurrence)
+            maker, body_type = self.vehicle_specs.get(occurrence['product_id'], (None, None))
+            section = self.assy_aliases.get(original, original), body_type or ''
+            sheets.setdefault(section, []).append((occurrence, MAKER_PREFIX.get(maker, '')))
         entries = list(sheets.items())
         controls, height = [], 0
         columns = self.assy_columns
         hidden = len(entries)>2 or any(len(v)>columns for _,v in entries)
-        for sheet, occurrences in (entries if expanded else entries[:2]):
+        for (sheet, body_type), occurrences in (entries if expanded else entries[:2]):
+            heading = f'{sheet}（{body_type}）' if body_type else sheet
             labels = []
-            occurrences = sorted(occurrences, key=lambda item: (not item['product_id'], item['product_id']))
-            for occurrence in (occurrences if expanded else occurrences[:columns]):
+            occurrences = sorted(occurrences, key=lambda item: (not item[0]['product_id'], item[0]['product_id']))
+            for occurrence, prefix in (occurrences if expanded else occurrences[:columns]):
                 async def launch(event, occurrence=occurrence):
                     await self.open_occurrence(occurrence)
                 vehicle_id = occurrence['product_id']
-                label = vehicle_id or Path(occurrence['path']).name
+                label = prefix + vehicle_id if vehicle_id else Path(occurrence['path']).name
                 background, foreground = assy_year_colors(vehicle_id, self.page.theme_mode)
                 labels.append(ft.Container(ft.Text(label, size=13, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
                     color=foreground),
@@ -233,8 +238,8 @@ class CompositeRows:
             lines = [ft.Row(labels[i:i+columns], spacing=ASSY_LABEL_GAP, height=ASSY_LINE_HEIGHT,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER) for i in range(0,len(labels),columns)]
             line_height = len(lines) * ASSY_LINE_HEIGHT + 1
-            controls.append(ft.Container(ft.Row([ft.Text(sheet, size=13, width=ASSY_NAME_WIDTH, max_lines=2,
-                overflow=ft.TextOverflow.ELLIPSIS, tooltip=sheet), ft.Column(lines, spacing=0)], spacing=6,
+            controls.append(ft.Container(ft.Row([ft.Text(heading, size=13, width=self.assy_name_width, max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS, tooltip=heading), ft.Column(lines, spacing=0)], spacing=6,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER), height=line_height,
                 border=ft.Border(bottom=ft.BorderSide(1,ft.Colors.OUTLINE_VARIANT))))
             height += line_height
@@ -316,10 +321,13 @@ class CompositeRows:
         self.heading_assy.visible = not compact
         # Row padding consumes 12px; the external preview does not.
         self.heading_assy.width = max(0, right_width - 12)
-        columns = max(1, int((self.heading_assy.width - ASSY_NAME_WIDTH - 6 + ASSY_LABEL_GAP)
+        name_width = (min(190, max(ASSY_NAME_WIDTH, int(self.heading_assy.width * .43)))
+                      if self.vehicle_specs else ASSY_NAME_WIDTH)
+        columns = max(1, int((self.heading_assy.width - name_width - 6 + ASSY_LABEL_GAP)
                              // (ASSY_LABEL_WIDTH + ASSY_LABEL_GAP)))
-        reflow_assy = self.assy_columns != columns
+        reflow_assy = self.assy_columns != columns or self.assy_name_width != name_width
         self.assy_columns = columns
+        self.assy_name_width = name_width
         for group in self.groups():
             cached = self.row_cache.get(group['key'])
             if cached is None:
