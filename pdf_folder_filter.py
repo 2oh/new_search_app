@@ -1,4 +1,4 @@
-"""Inline folder hierarchy for PDF filename search."""
+"""Folder hierarchy selection dialog for PDF filename search."""
 from collections import defaultdict
 
 import flet as ft
@@ -8,24 +8,18 @@ class FolderFilter:
     def __init__(self, page, limit):
         self.page, self.limit = page, limit
         self.draft, self.expanded = set(), set()
-        self.matches = self.on_apply = self.on_close = None
+        self.matches = self.on_apply = self.dialog = None
         self.require_folder = False
         self.children, self.counts = {}, {}
-        self.listing = ft.ListView(height=200, spacing=0, build_controls_on_demand=True)
-        self.count_label = ft.Text(size=13, expand=True)
-        self.apply_button = ft.Button('適用', on_click=self.apply)
-        self.panel = ft.Container(ft.Column([
-            ft.Text('複数選択できます。親フォルダを選ぶと配下も対象になります。', size=13),
-            self.listing,
-            ft.Row([self.count_label, ft.TextButton('選択解除', on_click=self.reset),
-                    ft.TextButton('閉じる', on_click=self.dismiss), self.apply_button], spacing=8),
-        ], spacing=4), margin=ft.Margin.only(left=210), width=650, padding=10,
-            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
-            border=ft.Border.all(1, ft.Colors.OUTLINE_VARIANT), border_radius=8, visible=False)
 
-    def open(self, matches, selected, *, require_folder, on_apply, on_close):
+    @property
+    def is_open(self):
+        return self.dialog is not None
+
+    def open(self, matches, selected, *, require_folder, on_apply):
+        self.close()
         self.matches = matches
-        self.on_apply, self.on_close = on_apply, on_close
+        self.on_apply = on_apply
         self.require_folder = require_folder
         children = defaultdict(set)
         counts = defaultdict(int)
@@ -41,24 +35,41 @@ class FolderFilter:
                          for parent, folders in children.items()}
         self.draft = set(selected).intersection(counts)
         self.expanded = {folder[:depth] for folder in self.draft for depth in range(1, len(folder))}
-        self.panel.visible = True
+        height = min(800, max(260, (self.page.height or 900) - 200))
+        width = min(960, max(360, (self.page.width or 1400) - 140))
+        self.listing = ft.ListView(height=height - 46, spacing=0, build_controls_on_demand=True)
+        self.count_label = ft.Text(size=13)
+        self.apply_button = ft.Button('適用', on_click=self.apply)
+
+        def dismissed(event):
+            if self.dialog is dialog:
+                self.clear()
+
+        dialog = ft.AlertDialog(title=ft.Text('フォルダで絞り込み'), modal=True, on_dismiss=dismissed,
+            content=ft.Column([ft.Text('複数選択できます。親フォルダを選ぶと配下も対象になります。', size=13),
+                               self.listing, self.count_label], width=width, height=height, spacing=4),
+            actions=[ft.TextButton('選択解除', on_click=self.reset),
+                     ft.TextButton('閉じる', on_click=self.dismiss), self.apply_button])
+        self.dialog = dialog
         self.refresh()
+        self.page.show_dialog(dialog)
 
     def close(self):
-        if self.panel.visible:
-            self.panel.visible = False
-            self.listing.controls = []
-            self.matches = self.on_apply = self.on_close = None
-            self.draft.clear()
-            self.expanded.clear()
-            self.children, self.counts = {}, {}
+        if self.is_open:
+            self.clear()
+            self.page.pop_dialog()
+
+    def clear(self):
+        self.dialog = self.matches = self.on_apply = None
+        self.draft.clear()
+        self.expanded.clear()
+        self.children, self.counts = {}, {}
 
     def dismiss(self, event=None):
-        if self.panel.visible and self.on_close:
-            self.on_close()
+        self.close()
 
     def apply(self, event=None):
-        if self.panel.visible and not self.apply_button.disabled:
+        if self.is_open and not self.apply_button.disabled:
             self.on_apply(set(self.draft))
 
     def expand(self, node):
@@ -87,7 +98,7 @@ class FolderFilter:
                     tooltip=' / '.join(node) or name), ft.Text(f'{self.counts[node]:,}件')], spacing=4)
 
     def refresh(self):
-        if not self.panel.visible:
+        if not self.is_open:
             return
         rows = [self.row(())] if () in self.counts else []
         pending = list(reversed(self.children.get((), ())))

@@ -10,6 +10,7 @@ import flet_datatable2 as dt2
 import pdf_catalog
 from update_age import format_updated
 from normal_search import StackStore, add_to_stack, file_info, parse_search_query, path_key, search_files
+from stock_delete_dialog import confirm_stock_removal
 from normal_preview import HEADING_HEIGHT, FILE_NAME_TITLE_WIDTH, NormalPreview
 from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING, PreviewDivider
 from pdf_folder_filter import FolderFilter
@@ -104,11 +105,14 @@ class NormalMode(NormalPreview):
             ft.Button('全解除', on_click=self.deselect_all, style=selection_style),
             ft.Button('選択を反転', on_click=self.invert_results, style=selection_style),
             ft.Button('ストックへ追加', on_click=self.add_selected, style=button_style)], tight=True)
+        self.remove_stock_button = ft.TextButton('選択PDFを削除', on_click=lambda e: self.confirm_stock_delete())
+        self.clear_stock_button = ft.TextButton('全削除', on_click=lambda e: self.confirm_stock_delete(all_items=True),
+                                               tooltip='PDFストックを全削除')
         self.stock_actions = ft.Row([
             ft.Button('全選択', on_click=self.check_all, style=selection_style),
             ft.Button('全解除', on_click=self.uncheck_all, style=selection_style),
             ft.Button('選択を反転', on_click=self.invert_stock, style=selection_style),
-            ft.TextButton('全削除', on_click=self.confirm_clear),
+            self.remove_stock_button,
             self.open_button, self.export_button], tight=True, visible=False)
         self.stack_count.visible = False
         self.toolbar_actions = ft.Row([self.result_actions, self.stock_actions],
@@ -117,15 +121,17 @@ class NormalMode(NormalPreview):
             ft.Container(self.preview_target, width=1, height=1), self.toolbar_actions],
             height=TOOLBAR_HEIGHT, spacing=8)
         self.result_tab = ft.Tab(label='検索結果')
-        self.stack_tab = ft.Tab(label='ストック')
+        stack_label = self.header('ストック', 0, ft.Colors.PRIMARY)
+        stack_label.tight = True
+        stack_label.controls.append(self.clear_stock_button)
+        self.stack_tab = ft.Tab(label=stack_label)
         self.tab_bar = ft.TabBar(tabs=[self.result_tab, self.stack_tab])
         tab_padding = ft.Padding(left=6, top=HINT_HEIGHT, right=6, bottom=6)
-        self.tab_content = ft.TabBarView(controls=[
+        self.tab_content = ft.Stack([
             ft.Container(self.result_listing, padding=tab_padding),
-            ft.Container(self.stock_listing, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, padding=tab_padding),
-        ])
-        # The preview has a permanent parent outside TabBarView. Swapping the
-        # child of a tab page while Flutter is building it can leave it blank.
+            ft.Container(self.stock_listing, padding=tab_padding, visible=False),
+        ], fit=ft.StackFit.EXPAND)
+        # Keep both lists and the preview under stable parents as visibility changes.
         self.lists = ft.Stack([self.tab_content, self.preview_listing], expand=True, fit=ft.StackFit.EXPAND)
         self.image = ft.Image(src='', fit=ft.BoxFit.CONTAIN, expand=True, visible=False)
         self.preview_label = ft.Text('', size=14, color=ft.Colors.PRIMARY,
@@ -260,10 +266,18 @@ class NormalMode(NormalPreview):
 
     def update_tab_actions(self):
         stock = self.tabs.selected_index == 1
+        self.tab_content.controls[0].visible = not stock
+        self.tab_content.controls[1].visible = stock
         self.stack_count.visible = stock
         self.result_count.visible = not stock
         self.stock_actions.visible = stock
         self.result_actions.visible = not stock
+        self.refresh_stock_actions(sum(item['selected'] for item in self.items))
+
+    def refresh_stock_actions(self, selected):
+        locked = bool(self.busy() or self.pending_selection or self.load_error or self.preview_panel.visible)
+        self.remove_stock_button.disabled = locked or not selected
+        self.clear_stock_button.disabled = locked or not self.items
 
     def activate(self, active):
         if not active:
@@ -371,7 +385,7 @@ class NormalMode(NormalPreview):
     async def choose_folders(self, event=None):
         if self.busy() or self.preview_panel.visible:
             return
-        if self.folder_filter.panel.visible:
+        if self.folder_filter.is_open:
             self.dismiss_folder_filter()
             return
         try:
@@ -393,20 +407,18 @@ class NormalMode(NormalPreview):
             self.close_folder_filter()
             self.apply_folder_filter(selection)
 
-        self.folder_button.icon = ft.Icons.ARROW_DROP_UP
         self.folder_filter.open(matches, self.folder_selection, require_folder=not terms[0],
-                                on_apply=apply, on_close=self.dismiss_folder_filter)
+                                on_apply=apply)
 
     def close_folder_filter(self):
         self.folder_filter.close()
-        self.folder_button.icon = ft.Icons.ARROW_DROP_DOWN
 
     def dismiss_folder_filter(self):
         self.close_folder_filter()
         self.page.update()
 
     def on_search_text_change(self, event):
-        if self.folder_filter.panel.visible:
+        if self.folder_filter.is_open:
             self.dismiss_folder_filter()
 
     def clear_conditions(self, event=None):
@@ -469,8 +481,9 @@ class NormalMode(NormalPreview):
                                                for folder in sorted(self.folder_selection)) or None
         self.stack_count.value = f'ストック：{len(self.items)}件'
         self.result_tab.label = self.header('検索結果', len(self.results), ft.Colors.PRIMARY)
-        self.stack_tab.label = self.header('ストック', len(self.items), ft.Colors.PRIMARY)
+        self.stack_tab.label.controls[1].content.value = str(len(self.items))
         self.export_button.disabled = self.busy() or self.pending_selection > 0 or not output_count or bool(self.load_error)
+        self.refresh_stock_actions(output_count)
         self.open_button.disabled = self.export_button.disabled
         path_width = self.table_path_width()
         for table, items, is_stack in ((self.result_table, self.results, False), (self.stack_table, self.items, True)):
@@ -560,6 +573,7 @@ class NormalMode(NormalPreview):
 
     def refresh_selection(self):
         count = sum(item['selected'] for item in self.items)
+        self.refresh_stock_actions(count)
         self.update_result_count()
         self.export_button.disabled = self.open_button.disabled = bool(
             self.busy() or self.pending_selection or not count or self.load_error)
@@ -668,19 +682,14 @@ class NormalMode(NormalPreview):
     async def uncheck_all(self, e=None):
         await self.save_selection(False)
 
-    def confirm_clear(self, e=None):
-        if self.busy() or self.load_error or not self.items:
+    def confirm_stock_delete(self, *, all_items=False):
+        if self.busy() or self.pending_selection or self.load_error or self.preview_panel.visible:
             return
-        async def yes(e):
-            dialog.open = False
-            await self.commit([])
-        def no(e):
-            dialog.open = False
-            self.page.update()
-        dialog = ft.AlertDialog(modal=True, title=ft.Text('ストックを全削除しますか？'),
-                                content=ft.Text('元のPDFファイルは削除しません。'),
-                                actions=[ft.TextButton('キャンセル', on_click=no), ft.TextButton('全削除', on_click=yes)])
-        self.page.show_dialog(dialog)
+        keys = {path_key(item['path']) for item in self.items if all_items or item['selected']}
+        async def apply():
+            await self.commit([item for item in self.items if path_key(item['path']) not in keys])
+        if keys:
+            confirm_stock_removal(self.page, 'PDFストック', len(keys), all_items, apply)
 
     def request_preview(self, path):
         if not self.can_navigate():

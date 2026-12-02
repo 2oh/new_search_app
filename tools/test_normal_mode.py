@@ -79,6 +79,9 @@ async def run(root):
                 normal.refresh_index_label()
                 assert normal.search_controls.controls[0].controls == [normal.query]
                 assert normal.search_controls.controls[1].controls == [normal.exclude]
+                assert normal.search_controls.controls[2].controls == [normal.folder_button]
+                assert normal.tab_content.controls[1].bgcolor is None
+                assert isinstance(normal.tab_content, app.ft.Stack)
                 assert normal.clear_button not in normal.search_controls.controls
                 assert normal.tabs.length == 2
                 normal.query.value = 'abc'
@@ -131,6 +134,7 @@ async def run(root):
                 assert normal.search_button.height is None and scope['composite_mode'].search_button.height is None
                 mode_form = scope['mode_form']
                 assert mode_form.controls[0].controls[1].height == 48
+                assert mode_form.controls[0].controls[1].controls == [normal.search_indicator, normal.search_button]
                 assert scope['settings_action_row'] not in scope['mode_row'].controls
                 assert scope['excel_control_row'] not in mode_form.controls
                 scope['search_folder_field'].value = str(pdfs)
@@ -248,12 +252,13 @@ async def run(root):
                 clear_results = list(normal.results)
                 clear_stock = [dict(item) for item in normal.items]
                 normal.folder_selection = {('nested',)}
-                normal.folder_filter.panel.visible = True
+                normal.open_folder_filter(normal.folder_matches, normal.loaded_terms)
+                assert normal.folder_filter.is_open
                 normal.query.value = 'F123'
                 normal.exclude.value = 'AL'
                 normal.clear_conditions()
                 assert normal.query.value == normal.exclude.value == ''
-                assert normal.folder_selection == set() and not normal.folder_filter.panel.visible
+                assert normal.folder_selection == set() and not normal.folder_filter.is_open
                 assert normal.results == clear_results and normal.items == clear_stock
                 assert normal.match_count == normal.filtered_count == len(clear_results)
                 assert '絞り込み' not in scope['message'].value
@@ -492,6 +497,7 @@ async def run(root):
                 for index in range(20):
                     normal.tabs.selected_index = index % 2
                     normal.on_tab_change()
+                    assert [item.visible for item in normal.tab_content.controls] == [index % 2 == 0, index % 2 == 1]
                     session.get_page_patch()
                     await normal.toggle_preview()
                     session.get_page_patch()
@@ -543,7 +549,32 @@ async def run(root):
                         sys.setprofile(old_profile)
                         restart.close()
                         helper._context_page.reset(restart_token)
-                print('PASS: query, mixed-case PDF, no extension matching, stack dedup/persistence, selection, ordered output, errors, mode switching, resize, preview, locks')
+                scope['mode_dropdown'].value = 'PDFファイル名'
+                scope['on_mode_change'](None)
+                normal.tabs.selected_index = 1
+                normal.on_tab_change()
+                await normal.uncheck_all()
+                assert normal.clear_stock_button.visible and not normal.clear_stock_button.disabled
+                assert normal.stack_tab.label.controls[-1] is normal.clear_stock_button
+                assert normal.remove_stock_button.disabled
+                await normal.set_row_check(True, logic.path_key(normal.items[0]['path']), True)
+                paths = [Path(item['path']) for item in normal.items]
+                with (patch.object(type(page), 'show_dialog') as show_dialog,
+                      patch.object(type(page), 'pop_dialog')):
+                    normal.remove_stock_button.on_click(None)
+                    prompt = show_dialog.call_args.args[0]
+                    assert prompt.modal and prompt.title.value == 'PDFストックの1件を削除しますか？'
+                    prompt.actions[0].on_click(None)
+                    assert len(normal.items) == len(paths)
+                    normal.remove_stock_button.on_click(None)
+                    await show_dialog.call_args.args[0].actions[-1].on_click(None)
+                    assert [item['path'] for item in normal.items] == [str(path) for path in paths[1:]]
+                    normal.clear_stock_button.on_click(None)
+                    assert 'を全削除' in show_dialog.call_args.args[0].title.value
+                    await show_dialog.call_args.args[0].actions[-1].on_click(None)
+                assert not normal.items and not normal.store.load()
+                assert all(path.exists() for path in paths)
+                print('PASS: query, stack persistence, confirmed stock removal, ordered output, errors, mode switching, resize, preview, locks')
             finally:
                 sys.setprofile(old_profile)
                 session.close()

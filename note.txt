@@ -7904,6 +7904,75 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 旧EXEを保管してから配置する。既存の設定とストックを引き続き使う。仕様DB形式はv1.4.20と共通。仕様バッチはv1.4.20で作成したものを使う。
 
 
+【v1.4.23 ストックの選択削除と全削除】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.23
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+・確認用サンプルでPDF・部品・シートをそれぞれストックに追加する。
+・一覧内の削除を実行し、選択した項目だけを削除できることを確認する。
+・ストックタブを開き、タブの右側の「全削除」で対象ストック名と件数が表示されることを確認する。キャンセルして内容が変わらないことを確認する。
+・「全削除」を確定し、対象ストックだけが空になり、元PDF・Excelは残ることを確認する。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログ等や、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "feat: separate selected and all stock removal"
+git push -u origin codex/ui-v1.4.23
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.23
+git push origin main
+git tag --list v1.4.23
+git ls-remote --tags origin refs/tags/v1.4.23
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.23 -m "Release v1.4.23"
+git push origin v1.4.23
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1423-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.23).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.23を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.23).exe
+・RELEASE_NOTES.txt、COMPOSITE_SETUP.md、SPECIFICATION_SETUP.md
+
+旧EXEを保管してから配置する。既存の設定とストックを引き続き使う。仕様DB形式はv1.4.20と共通。仕様バッチはv1.4.20で作成したものを使う。
+
+
+
 
 
 3. **Fletを更新**

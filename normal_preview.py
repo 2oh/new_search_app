@@ -60,7 +60,7 @@ class NormalPreview:
 
         async def route(event):
             if not self.can_navigate():
-                if event.key == 'Escape' and self.view.visible and self.folder_filter.panel.visible:
+                if event.key == 'Escape' and self.view.visible and self.folder_filter.is_open:
                     self.dismiss_folder_filter()
                     return
                 if previous:

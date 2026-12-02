@@ -20,6 +20,7 @@ from composite_rows import CompositeRows
 from normal_search import SearchLimitExceeded
 from preview_layout import HINT_HEIGHT, TOOLBAR_HEIGHT
 from sheet_stock_view import SheetStockView
+from stock_delete_dialog import confirm_stock_removal
 
 SHOW_PDF_PREVIEW = 'PDFプレビューを表示'
 HIDE_PDF_PREVIEW = 'PDFプレビューを閉じる'
@@ -87,17 +88,24 @@ class CompositeMode(CompositeRows):
         self.conditions_active_style = ft.ButtonStyle(
             bgcolor={ft.ControlState.DEFAULT: ft.Colors.AMBER_400, ft.ControlState.HOVERED: ft.Colors.AMBER_300},
             color=ft.Colors.BLACK, padding=ft.Padding.symmetric(horizontal=8, vertical=4))
-        self.filter_actions = ft.Row([self.conditions_button, self.search_button], spacing=6)
+        self.filter_actions = ft.Row([self.conditions_button], spacing=6)
         self.filters = ft.Container(ft.Row([self.ids, self.start, self.end, self.filter_actions], spacing=6,
                                            wrap=True, alignment=ft.MainAxisAlignment.END))
         self.resize_filter_row(400)
         self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude])], spacing=6, expand=True)
         self.preview_button = ft.OutlinedButton(SHOW_PDF_PREVIEW, on_click=self.toggle_preview, height=34)
         self.preview_hint = ft.Text('↑↓ 部品 ｜ Esc 閉じる', size=12, visible=False)
-        self.result_tab = ft.Tab(label='部品検索結果')
-        self.stock_tab = ft.Tab(label='部品ストック')
+        result_label = normal.header('部品検索結果', 0, ft.Colors.PRIMARY)
+        result_label.tight = True
+        self.result_tab = ft.Tab(label=result_label)
         self.add_button = ft.Button('部品ストックへ追加', on_click=self.add_selected, style=button_style)
-        self.remove_button = ft.TextButton('選択部品を削除', on_click=self.remove_selected, visible=False)
+        self.remove_button = ft.TextButton('選択部品を削除', on_click=lambda e: self.confirm_stock_delete(), visible=False)
+        self.clear_stock_button = ft.TextButton('全削除', on_click=lambda e: self.confirm_stock_delete(all_items=True),
+                                               tooltip='部品ストックを全削除')
+        stock_label = normal.header('部品ストック', 0, ft.Colors.PRIMARY)
+        stock_label.tight = True
+        stock_label.controls.append(self.clear_stock_button)
+        self.stock_tab = ft.Tab(label=stock_label)
         self.export_button = ft.Button('部品一覧Excel出力', on_click=self.export, visible=False)
         self.list_actions = [ft.Button('全選択', on_click=self.select_all, style=selection_style),
             ft.Button('全解除', on_click=self.select_none, style=selection_style),
@@ -217,8 +225,9 @@ class CompositeMode(CompositeRows):
     def resize_filter_row(self, right_edge):
         vehicle_width, date_width, button_width = 62, 91, 136
         gaps = 3 * self.filters.content.spacing
-        search_width = self.search_button.width + self.filter_actions.spacing
-        minimum = vehicle_width + 2 * date_width + button_width + gaps + search_width
+        # Preserve the condition row's footprint when the search button moves above it.
+        end_inset = self.search_button.width + self.filter_actions.spacing
+        minimum = vehicle_width + 2 * date_width + button_width + gaps + end_inset
         indent = min(210, max(0, right_edge - minimum))
         spare = max(0, right_edge - indent - minimum)
         self.filters.width = right_edge
@@ -226,8 +235,8 @@ class CompositeMode(CompositeRows):
         self.ids.width = vehicle_width + min(58, int(spare / 5))
         self.start.width = self.end.width = date_width + min(54, int(spare / 4))
         self.conditions_button.width = max(button_width, right_edge - indent - self.ids.width
-                                           - 2 * self.start.width - gaps - search_width)
-        self.filter_actions.width = self.conditions_button.width + search_width
+                                           - 2 * self.start.width - gaps - end_inset)
+        self.filter_actions.width = self.conditions_button.width + end_inset
 
     def open_conditions(self, event=None):
         if self.normal.busy() or self.preview_panel.visible:
@@ -441,6 +450,7 @@ class CompositeMode(CompositeRows):
 
     def set_active_tab(self, index):
         self.active_tab = self.tabs.selected_index = index
+        self.update_clear_stock_action()
         self.sheet_stock.view.visible = index >= 2
         self.toolbar.visible = self.body.visible = index < 2
 
@@ -518,16 +528,21 @@ class CompositeMode(CompositeRows):
 
         await self.focus_navigation()
 
-    async def remove_selected(self, event=None):
-        if self.normal.busy():
+    def update_clear_stock_action(self):
+        locked = self.normal.busy() or self.preview_panel.visible
+        self.clear_stock_button.disabled = bool(locked or self.load_error or not self.items)
+        self.sheet_stock.clear_stock_button.disabled = bool(locked or self.sheet_stock.load_error or not self.sheet_stock.items)
+
+    def confirm_stock_delete(self, *, all_items=False):
+        if self.normal.busy() or self.preview_panel.visible or self.load_error:
             return
-        async def remove(e):
-            self.page.pop_dialog()
-            if await self.commit([i for i in self.items if not i['selected']]):
+        keys = {item['key'] for item in self.items if all_items or item['selected']}
+        async def apply():
+            if await self.commit([item for item in self.items if item['key'] not in keys]):
                 self.clear_preview()
                 self.page.update()
-        self.page.show_dialog(ft.AlertDialog(title=ft.Text('選択した部品をストックから削除しますか？'),
-            actions=[ft.TextButton('キャンセル', on_click=lambda e: self.page.pop_dialog()), ft.Button('削除', on_click=remove)]))
+        if keys:
+            confirm_stock_removal(self.page, '部品ストック', len(keys), all_items, apply)
 
     async def move(self, key, offset):
         if self.normal.busy():
@@ -558,6 +573,7 @@ class CompositeMode(CompositeRows):
         self.preview_divider.set_visible(visible)
         self.filters.disabled = visible
         self.tab_bar.disabled = visible
+        self.update_clear_stock_action()
         self.list.disabled = visible
         for action in self.list_actions:
             action.disabled = visible
@@ -567,6 +583,7 @@ class CompositeMode(CompositeRows):
     def update_list_actions(self):
         self.add_button.visible = not self.stock_view
         self.remove_button.visible = self.export_button.visible = self.stock_view
+        self.update_clear_stock_action()
 
     def close_preview(self):
         self.key_repeat.stop()

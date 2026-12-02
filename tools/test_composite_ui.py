@@ -45,8 +45,8 @@ async def exercise(scope, destination):
     assert search_row.controls[1].alignment == ft.Alignment.CENTER_LEFT
     filters = composite.filters
     assert filters.width == normal.root_display.width
-    assert mode_form.controls[0].controls[1].controls == [composite.progress]
-    assert composite.filter_actions.controls == [composite.conditions_button, composite.search_button]
+    assert mode_form.controls[0].controls[1].controls == [composite.progress, composite.search_button]
+    assert composite.filter_actions.controls == [composite.conditions_button]
     assert filters.content.alignment == ft.MainAxisAlignment.END
     for width in (400, 608, 1000):
         composite.resize_filter_row(width)
@@ -164,7 +164,8 @@ async def exercise(scope, destination):
     assert not normal.results and not normal.result_table.rows and normal.match_count == 501
     filter_panel = normal.folder_filter
     count, listing = filter_panel.count_label, filter_panel.listing
-    assert filter_panel.panel.visible and filter_panel.apply_button.disabled and '501件' in count.value
+    assert filter_panel.is_open and filter_panel.apply_button.disabled and '501件' in count.value
+    assert filter_panel.dialog.modal and filter_panel.listing.height > 200
     assert [row.controls[3].value for row in listing.controls] == ['（検索先直下）', 'タイプA', 'タイプB']
     listing.controls[1].controls[1].on_click(None)
     child = listing.controls[2].controls[2]
@@ -172,7 +173,7 @@ async def exercise(scope, destination):
     child.on_change(SimpleNamespace(control=child))
     assert not filter_panel.apply_button.disabled and count.value == '対象 1件'
     filter_panel.apply()
-    assert not filter_panel.panel.visible and len(normal.results) == 1 and len(normal.result_table.rows) == 1
+    assert not filter_panel.is_open and len(normal.results) == 1 and len(normal.result_table.rows) == 1
     normal.select_all()
     hidden = set(normal.selection)
     normal.apply_folder_filter({()})
@@ -188,18 +189,18 @@ async def exercise(scope, destination):
     normal.query.value = ''
     normal.exclude.value = 'second'
     await normal.choose_folders()
-    assert filter_panel.panel.visible and len(normal.results) == 500
+    assert filter_panel.is_open and len(normal.results) == 500
     filter_panel.reset()
     assert filter_panel.apply_button.disabled
     filter_panel.select((), True)
-    assert not filter_panel.apply_button.disabled and count.value == '対象 1件'
+    assert not filter_panel.apply_button.disabled and filter_panel.count_label.value == '対象 1件'
     filter_panel.apply()
     assert [Path(result['path']).name for result in normal.results] == ['123 first.pdf']
-    assert not normal.selection and not filter_panel.panel.visible
+    assert not normal.selection and not filter_panel.is_open
     await normal.choose_folders()
     normal.query.value = 'second'
     normal.query.on_change(None)
-    assert not filter_panel.panel.visible and len(normal.results) == 1
+    assert not filter_panel.is_open and len(normal.results) == 1
     for path in (*bulk.glob('*.pdf'), *sample.glob('*.pdf')):
         path.unlink()
     pdf_catalog.ingest(pdfs, normal.index_database)
@@ -320,8 +321,10 @@ async def exercise(scope, destination):
     sheet_link = sheets.list.controls[0].content.controls[3].content
     assert sheet_heading.alignment == ft.Alignment.CENTER_LEFT
     assert sheet_link.style.alignment == ft.Alignment.CENTER_LEFT
-    assert sheets.results_tab.label == 'シート検索結果（1）'
-    assert composite.result_tab.label == f'部品検索結果（{len(original_results)}）'
+    assert sheets.results_tab.label.controls[1].content.value == '1'
+    assert composite.result_tab.label.controls[1].content.value == str(len(original_results))
+    assert sheets.stock_tab.label.controls[-1] is sheets.clear_stock_button
+    assert composite.stock_tab.label.controls[-1] is composite.clear_stock_button
     assert composite.results == original_results and composite.items == original_parts
     sheets.select_all(True)
     assert sheets.selection_badge.visible and sheets.selection_badge.content.value == '1'
@@ -576,6 +579,25 @@ async def exercise(scope, destination):
     assert not composite.results
     normal.publish_field.value = ''
     assert not composite.normal.busy()
+    with (patch.object(type(composite.page), 'show_dialog') as show_dialog,
+          patch.object(type(composite.page), 'pop_dialog')):
+        composite.show_stock()
+        composite.clear_stock_button.on_click(None)
+        dialog = show_dialog.call_args.args[0]
+        assert dialog.modal and dialog.title.value == '部品ストックの1件を全削除しますか？'
+        dialog.actions[0].on_click(None)
+        assert len(composite.items) == 1
+        composite.show_sheets(True)
+        composite.sheet_stock.clear_stock_button.on_click(None)
+        dialog = show_dialog.call_args.args[0]
+        assert dialog.title.value == 'シートストックの1件を全削除しますか？'
+        await dialog.actions[-1].on_click(None)
+        assert not sheet_stock.load(composite.sheet_stock.path)
+        assert len(composite.items) == 1
+        composite.show_stock()
+        composite.clear_stock_button.on_click(None)
+        await show_dialog.call_args.args[0].actions[-1].on_click(None)
+        assert not composite.items and composite.clear_stock_button.disabled
     scope['mode_dropdown'].value = '構成部品表'
     scope['on_mode_change'](None)
     assert scope['result_area'].visible and not composite.view.visible

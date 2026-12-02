@@ -7,6 +7,7 @@ import flet as ft
 import sheet_stock as stock
 from preview_layout import TOOLBAR_HEIGHT, TOOLBAR_SPACING
 from sheet_export import export_sheets
+from stock_delete_dialog import confirm_stock_removal
 
 
 class SheetStockView:
@@ -20,8 +21,15 @@ class SheetStockView:
             self.items = self.ordered(stock.load(self.path))
         except (OSError, ValueError) as exc:
             self.load_error = f'シートストックを読み込めません。保存データを保持します：{exc}'
-        self.results_tab = ft.Tab(label='シート検索結果')
-        self.stock_tab = ft.Tab(label='シートストック')
+        result_label = owner.normal.header('シート検索結果', 0, ft.Colors.PRIMARY)
+        result_label.tight = True
+        self.results_tab = ft.Tab(label=result_label)
+        self.clear_stock_button = ft.TextButton('全削除', on_click=lambda e: self.confirm_remove(all_items=True),
+                                              tooltip='シートストックを全削除')
+        stock_label = owner.normal.header('シートストック', 0, ft.Colors.PRIMARY)
+        stock_label.tight = True
+        stock_label.controls.append(self.clear_stock_button)
+        self.stock_tab = ft.Tab(label=stock_label)
         selection_heading = self.owner.normal.header('選択', 0)
         self.selection_badge = selection_heading.controls[1]
         self.add_button = ft.Button('シートをストックへ追加', on_click=self.add, style=button_style)
@@ -43,8 +51,8 @@ class SheetStockView:
         self.update_tabs()
 
     def update_tabs(self):
-        self.results_tab.label = f'シート検索結果（{len(self.results)}）'
-        self.stock_tab.label = f'シートストック（{len(self.items)}）'
+        self.results_tab.label.controls[1].content.value = str(len(self.results))
+        self.stock_tab.label.controls[1].content.value = str(len(self.items))
 
     def open(self, in_stock):
         self.in_stock = in_stock
@@ -156,6 +164,7 @@ class SheetStockView:
             self.owner.message(f'シートストックを保存できません：{exc}')
             return False
         self.items = items
+        self.owner.update_clear_stock_action()
         if rebuild:
             self.render()
         else:
@@ -176,17 +185,15 @@ class SheetStockView:
             self.update_selection()
             self.page.update()
 
-    def confirm_remove(self, event=None):
+    def confirm_remove(self, event=None, *, all_items=False):
         if self.owner.normal.busy() or self.load_error:
             return
 
-        def remove(event):
-            self.page.pop_dialog()
-            self.save([item for item in self.items if not item['selected']])
-
-        self.page.show_dialog(ft.AlertDialog(title=ft.Text('選択シートをストックから削除しますか？'),
-            actions=[ft.TextButton('キャンセル', on_click=lambda e: self.page.pop_dialog()),
-                     ft.Button('削除', on_click=remove)]))
+        keys = {stock.sheet_key(item) for item in self.items if all_items or item['selected']}
+        async def apply():
+            self.save([item for item in self.items if stock.sheet_key(item) not in keys])
+        if keys:
+            confirm_stock_removal(self.page, 'シートストック', len(keys), all_items, apply)
 
     async def export(self, event=None):
         normal = self.owner.normal

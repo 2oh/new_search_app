@@ -108,8 +108,8 @@ class CompositeRows:
 
     def render(self):
         groups = self.groups()
-        self.result_tab.label = f'部品検索結果（{len(self.results)}）'
-        self.stock_tab.label = f'部品ストック（{len(self.items)}）'
+        self.result_tab.label.controls[1].content.value = str(len(self.results))
+        self.stock_tab.label.controls[1].content.value = str(len(self.items))
         self.update_list_actions()
         stacked = {g['key'] for g in self.items}
         updated = {}
