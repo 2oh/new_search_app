@@ -73,7 +73,7 @@ async def run(root):
             assert preview.listing.controls[:2] == [preview.hint_strip, preview.heading]
             assert preview.hint_strip.height == scope['table_area'].content.controls[0].height
             assert preview.panel.margin.top == preview.hint_strip.height
-            hint_position = preview.hint_strip.content.controls[-1].content.controls[0]
+            hint_position = preview.hint_strip.content.controls[-2].content.controls[0]
             assert hint_position.content is preview.hint
             assert scope['table_header'].controls == scope['bom_actions']
             pdf_column = next(column for column in table.columns
@@ -93,7 +93,6 @@ async def run(root):
             assert export_group.controls == [scope['pdf_action_state']['export_button'], scope['result_csv_checkbox']]
             preview.key_target.focus = AsyncMock()
             preview.list.scroll_to = AsyncMock()
-            closed_rows = list(table.rows)
             await preview.button.on_click(None)
             assert preview.panel.visible and not scope['table_area'].visible
             assert scope['preview_focus_overlay'].visible and all(c.visible for c in scope['bom_actions'])
@@ -104,25 +103,25 @@ async def run(root):
             preview.divider.control.on_horizontal_drag_start(SimpleNamespace(global_position=SimpleNamespace(x=600)))
             await preview.divider.control.on_horizontal_drag_end(SimpleNamespace(global_position=SimpleNamespace(x=-500)))
             assert preview.panel.width > original_width
-            assert preview.heading.content.controls[-1].width == 220
+            assert preview.heading.content.controls[-2].width == 220
             assert preview.index == eligible[0]
             preview.divider.adjustment = 0
             preview.resize()
             preview_columns = preview.heading.content.controls
-            assert [c.content.value for c in preview_columns[:-1]] == [
-                '項番', '品名', '材料', '品番/PG名', '抽出対象']
-            pdf_heading = preview_columns[-1].content
+            assert [c.content.value for c in preview_columns[:-2]] == ['項番', '品名', '材料', '品番/PG名', '抽出対象']
+            assert preview_columns[-1].content.value == '出力対象'
+            pdf_heading = preview_columns[-2].content
             assert pdf_heading.controls[0].value == '出力PDF'
             assert pdf_heading.controls[0].weight == pdf_column.label.controls[0].weight == app.ft.FontWeight.BOLD
             assert pdf_heading.controls[0].size == pdf_column.label.controls[0].size
-            assert all(column.content.weight == app.ft.FontWeight.BOLD for column in preview_columns[:-1])
+            assert all(column.content.weight == app.ft.FontWeight.BOLD for column in preview_columns if column.content is not pdf_heading)
             assert [(c.width, c.expand) for c in preview.hint_strip.content.controls] == [
                 (c.width, c.expand) for c in preview_columns]
             assert pdf_heading.controls[1] is preview.close_button and pdf_heading.spacing == 14
             assert hint_position.left == pdf_heading.controls[0].width + pdf_heading.spacing
             assert preview.list.controls[0].content.controls[1].content.value == current().at[0, '品名']
             assert preview.index == eligible[0] and len(preview.list.controls) == len(df)
-            assert 'Esc 閉じる' in preview.hint.value and 'Enter PDFを開く' in preview.hint.value
+            assert 'Esc 閉じる' in preview.hint.value and 'Enter チェックを切り替え' in preview.hint.value
             await preview.load()
             assert preview.image.visible and Path(preview.image.src).is_file()
             await page.on_keyboard_event(SimpleNamespace(key='ArrowDown'))
@@ -134,23 +133,33 @@ async def run(root):
                 repeated.assert_awaited_once()
             await preview.list.controls[eligible[1]].on_click(None)
             assert preview.index == eligible[1]
-            with patch.object(preview, 'open_pdf', new_callable=AsyncMock) as launch:
-                await page.on_keyboard_event(SimpleNamespace(key='Enter'))
-                launch.assert_not_awaited()
-                preview.key_target.on_focus(None)
-                await page.on_keyboard_event(SimpleNamespace(key='Enter'))
-                launch.assert_awaited_once_with(str(pdfs[1]), False)
-                index_without_pdf = next(i for i, path in enumerate(preview.paths) if not path)
-                await preview.select(index_without_pdf)
-                await page.on_keyboard_event(SimpleNamespace(key='NumpadEnter'))
-                assert launch.await_count == 1
+            key, checkbox = preview.checkboxes[eligible[1]]
+            row = preview.list.controls[eligible[1]].content
+            assert row.controls[-1].content is checkbox and row.controls[-1].alignment == app.ft.Alignment.CENTER
+            assert row.controls[-2].content.controls[1].value == pdfs[1].name
+            await page.on_keyboard_event(SimpleNamespace(key='Enter'))
+            assert current()['出力対象'].equals(selection)
+            preview.key_target.on_focus(None)
+            await page.on_keyboard_event(SimpleNamespace(key='Enter'))
+            assert bool(current().at[key, '出力対象']) is not bool(selection.loc[key])
+            assert checkbox.value == bool(current().at[key, '出力対象'])
+            checkbox.value = not checkbox.value
+            await checkbox.on_change(SimpleNamespace(control=checkbox))
+            assert current()['出力対象'].equals(selection)
+            await page.on_keyboard_event(SimpleNamespace(key='NumpadEnter'))
+            expected = selection.copy()
+            expected.loc[key] = not bool(expected.loc[key])
+            index_without_pdf = next(i for i, path in enumerate(preview.paths) if not path)
+            await preview.select(index_without_pdf)
+            await page.on_keyboard_event(SimpleNamespace(key='NumpadEnter'))
+            assert current()['出力対象'].equals(expected)
             await page.on_keyboard_event(SimpleNamespace(key='Escape'))
             assert not preview.panel.visible and scope['table_area'].visible
             assert not preview.divider.control.visible
             assert not scope['preview_focus_overlay'].visible and all(c.visible for c in scope['bom_actions'])
             assert not scope['table_header'].disabled and not preview.hint.visible
-            assert all(a is b for a, b in zip(closed_rows, table.rows))
-            assert current()['出力対象'].equals(selection)
+            assert current()['出力対象'].equals(expected)
+            assert scope['output_checkboxes'][key].value == bool(expected.loc[key])
             for _ in range(5):
                 await preview.button.on_click(None)
                 session.get_page_patch()

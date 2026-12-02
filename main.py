@@ -29,7 +29,8 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.23"
+APP_VERSION = "v1.4.24"
+PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
 OUTPUT_FILENAME_LABEL = APP_VERSION
@@ -248,7 +249,7 @@ def clear_preview_cache(cache_dir: str = PREVIEW_CACHE_DIR):
 def create_pdf_preview_image(
     pdf_path: str,
     page_number: int = 0,
-    dpi: int = 120,
+    dpi: int = PDF_PREVIEW_DPI,
     cache_dir: str = PREVIEW_CACHE_DIR,
 ) -> str:
     """
@@ -1233,7 +1234,7 @@ def main(page: ft.Page):
                             create_pdf_preview_image,
                             pdf_path,
                             0,
-                            120,
+                            PDF_PREVIEW_DPI,
                         )
 
                     except Exception as ex:
@@ -1739,9 +1740,17 @@ def main(page: ft.Page):
 
         return folder_text, file_name
 
+    def set_preview_output_target(row_index, selected):
+        checkbox = output_checkboxes.get(row_index)
+        if pdf_action_state["processing"] or current_df is None or checkbox is None or checkbox.disabled:
+            return False
+        current_df.at[row_index, "出力対象"] = selected
+        checkbox.value = selected
+        return True
+
     bom_preview = BomPreview(page, busy=lambda: pdf_action_state["processing"],
-        make_preview=lambda path: create_pdf_preview_image(path, 0, 120),
-        split_path=split_pdf_path_for_two_line_display, open_pdf=open_output_pdf)
+        make_preview=create_pdf_preview_image, split_path=split_pdf_path_for_two_line_display,
+        set_output_target=set_preview_output_target)
     bom_actions = []
 
     async def toggle_bom_preview(event):
@@ -3759,6 +3768,8 @@ def main(page: ft.Page):
         table_area.visible = not visible
         table_header.disabled = visible
         lock_preview_controls(visible)
+        if not visible and bom_preview.selection_changed:
+            render_table_from_df(current_df)
 
     bom_preview.on_visibility = lock_bom_preview
     table_toolbar = ft.Row([ft.Container(bom_preview.key_target, width=1, height=1),

@@ -1,4 +1,4 @@
-"""Read-only preview of adopted drawings in the source workbook's row order."""
+"""Preview adopted drawings and select output rows in workbook order."""
 import asyncio
 import inspect
 from pathlib import Path
@@ -13,6 +13,7 @@ ROW_HEIGHT = 58
 HEADING_HEIGHT = 56
 PDF_TITLE_WIDTH = 50
 HEADINGS = ('項番', '品名', '材料', '品番/PG名', '抽出対象')
+PDF_COLUMN = len(HEADINGS)
 
 
 def text_value(value):
@@ -20,16 +21,18 @@ def text_value(value):
 
 
 class BomPreview:
-    def __init__(self, page, *, busy, make_preview, split_path, open_pdf):
+    def __init__(self, page, *, busy, make_preview, split_path, set_output_target):
         self.page, self.busy = page, busy
-        self.make_preview, self.split_path, self.open_pdf = make_preview, split_path, open_pdf
+        self.make_preview, self.split_path = make_preview, split_path
+        self.set_output_target = set_output_target
         self.on_visibility = None
         self.index = None
         self.paths = []
         self.generation = 0
         self.pending = None
         self.loading = False
-        self.opening_pdf = False
+        self.checkboxes = []
+        self.selection_changed = False
         self.navigation_focused = False
         self.key_repeat = VerticalKeyRepeat(page, self.can_navigate, self.move_preview)
         self.offset = 0
@@ -38,7 +41,7 @@ class BomPreview:
                                      text_style=ft.TextStyle(size=13))
         self.button = ft.OutlinedButton('PDFプレビューを表示', width=150, height=34, style=button_style)
         self.close_button = ft.OutlinedButton('PDFプレビューを閉じる', width=150, height=34, style=button_style)
-        self.hint = ft.Text('↑↓ 行を移動 ｜ Enter PDFを開く ｜ Esc 閉じる', size=12, visible=False)
+        self.hint = ft.Text('↑↓ 行を移動 ｜ Enter チェックを切り替え ｜ Esc 閉じる', size=12, visible=False)
         self.key_target = ft.TextField(width=1, height=1, read_only=True, opacity=0, visible=False,
             ignore_up_down_keys=True, enable_interactive_selection=False,
             border=ft.InputBorder.NONE, content_padding=0,
@@ -50,22 +53,21 @@ class BomPreview:
         pdf_heading = ft.Row([heading_text('出力PDF', PDF_TITLE_WIDTH), self.close_button],
             spacing=BUTTON_GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         self.heading = ft.Container(
-            self.columns([*[heading_text(name) for name in HEADINGS], pdf_heading]),
+            self.columns([*[heading_text(name) for name in HEADINGS], pdf_heading, heading_text('出力対象')]),
             padding=6, height=HEADING_HEIGHT, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST)
         # The hint can extend into the space above the preview on narrow screens.
-        hint_position = ft.Container(self.hint, left=PDF_TITLE_WIDTH + BUTTON_GAP, width=300,
+        hint_position = ft.Container(self.hint, left=PDF_TITLE_WIDTH + BUTTON_GAP, width=360,
             height=HINT_HEIGHT, alignment=ft.Alignment.CENTER_LEFT)
         hint = ft.Stack([hint_position], height=HINT_HEIGHT, clip_behavior=ft.ClipBehavior.NONE)
-        self.hint_strip = ft.Container(self.columns([*[ft.Container() for _ in HEADINGS], hint]),
+        self.hint_strip = ft.Container(self.columns([*[ft.Container() for _ in HEADINGS], hint, ft.Container()]),
             height=HINT_HEIGHT, padding=ft.Padding.symmetric(horizontal=6))
         self.list = ft.ListView(expand=True, padding=0, spacing=0, item_extent=ROW_HEIGHT,
             build_controls_on_demand=True, on_scroll=self.track_scroll)
         self.listing = ft.Column([self.hint_strip, self.heading, self.list], spacing=0, visible=False)
         self.label = ft.Text(size=14, color=ft.Colors.PRIMARY, weight=ft.FontWeight.BOLD,
             max_lines=2, overflow=ft.TextOverflow.ELLIPSIS)
-        self.open_button = ft.TextButton('PDFを開く', on_click=self.launch, visible=False)
         self.image = ft.Image(src='', fit=ft.BoxFit.CONTAIN, expand=True, visible=False)
-        self.panel = ft.Container(ft.Column([ft.Row([ft.Container(self.label, expand=True), self.open_button]),
+        self.panel = ft.Container(ft.Column([self.label,
             self.image], expand=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
             padding=8, margin=ft.Margin.only(top=HINT_HEIGHT),
             bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, visible=False)
@@ -73,9 +75,10 @@ class BomPreview:
 
     @staticmethod
     def columns(controls):
-        widths = ((36, None), (None, 2), (88, None), (73, None), (54, None), (None, 5))
-        return ft.Row([ft.Container(control, width=width, expand=expand)
-            for control, (width, expand) in zip(controls, widths)], spacing=8)
+        widths = ((36, None), (None, 2), (88, None), (73, None), (54, None), (None, 5), (56, None))
+        return ft.Row([ft.Container(control, width=width, expand=expand,
+            alignment=ft.Alignment.CENTER if index == PDF_COLUMN + 1 else None)
+            for index, (control, (width, expand)) in enumerate(zip(controls, widths))], spacing=8)
 
     def bind_keyboard(self):
         previous = self.page.on_keyboard_event
@@ -97,7 +100,7 @@ class BomPreview:
                 self.key_repeat.start(event)
                 await self.move_preview(event)
             elif key in ('Enter', 'NumpadEnter') and self.navigation_focused:
-                await self.launch(event)
+                await self.toggle_checked()
         self.page.on_keyboard_event = route
 
     async def move_preview(self, event):
@@ -113,18 +116,21 @@ class BomPreview:
 
     def resize(self):
         width = self.page.width or 1200
-        default = max(420, width * .46)
         heading_columns = self.heading.content
-        fixed_width = sum(cell.width or 0 for cell in heading_columns.controls[:-1])
+        fixed_width = sum(cell.width or 0 for i, cell in enumerate(heading_columns.controls) if i != PDF_COLUMN)
         # Margins, divider and table gaps are outside the two flexible columns.
-        fixed_width += 20 + self.divider.control.width + 2 * self.heading.padding + 5 * heading_columns.spacing
+        fixed_width += (20 + self.divider.control.width + 2 * self.heading.padding
+                        + (len(heading_columns.controls) - 1) * heading_columns.spacing)
         min_pdf, min_name = 220, 36
-        self.panel.width = self.divider.fit(default, width - fixed_width - min_pdf - min_name)
+        maximum = width - fixed_width - min_pdf - min_name
+        # Leave room for dragging even where the extra selection column constrains the table.
+        default = min(max(420, width * .46), max(280, maximum - 24))
+        self.panel.width = self.divider.fit(default, maximum)
         flexible = width - self.panel.width - fixed_width
         fixed_pdf = flexible * 5 / 7 < min_pdf
         rows = [heading_columns, self.hint_strip.content, *(row.content for row in self.list.controls)]
         for row in rows:
-            pdf_cell = row.controls[-1]
+            pdf_cell = row.controls[PDF_COLUMN]
             pdf_cell.width = min_pdf if fixed_pdf else None
             pdf_cell.expand = None if fixed_pdf else 5
 
@@ -144,7 +150,7 @@ class BomPreview:
             return ft.Text(value, size=14, max_lines=max_lines, no_wrap=max_lines == 1, color=color,
                 overflow=ft.TextOverflow.ELLIPSIS, tooltip=value or None)
 
-        for index, (_, row) in enumerate(df.iterrows()):
+        for index, (row_key, row) in enumerate(df.iterrows()):
             eligibility = text_value(row.get('出力可否', ''))
             path = text_value(row.get('採用PDFパス', '')) if eligibility != '不可' else ''
             self.paths.append(path)
@@ -161,11 +167,16 @@ class BomPreview:
                 await self.select(index)
                 await self.focus()
 
+            async def change(event, index=index):
+                await self.check_row(index, bool(event.control.value))
+
+            checkbox = ft.Checkbox(value=bool(row.get('出力対象', False)), on_change=change) if path else None
+            self.checkboxes.append((row_key, checkbox))
             status = '対象' if eligibility == '可' else eligibility
             status_color = {'可': ft.Colors.GREEN_700, '不可': ft.Colors.RED_700}.get(eligibility)
             rows.append(ft.Container(self.columns([lines(str(index + 1)),
                 lines(text_value(row.get('品名', ''))),
-                lines(text_value(row.get('材料', ''))), lines(identity), lines(status, color=status_color), pdf]),
+                lines(text_value(row.get('材料', ''))), lines(identity), lines(status, color=status_color), pdf, checkbox]),
                 padding=6, height=ROW_HEIGHT, on_click=click,
                 border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT))))
         self.list.controls = rows
@@ -190,10 +201,12 @@ class BomPreview:
         self.index = None
         self.navigation_focused = False
         self.paths = []
+        self.checkboxes.clear()
         self.offset, self.viewport = 0, None
         self.list.controls = []
-        self.image.visible = self.open_button.visible = False
+        self.image.visible = False
         self.set_visible(False)
+        self.selection_changed = False
 
     async def select(self, index, *, scroll=False):
         if not self.can_navigate() or not self.paths:
@@ -209,7 +222,6 @@ class BomPreview:
         self.generation += 1
         self.pending = (self.generation, path) if path else None
         self.image.visible = False
-        self.open_button.visible = bool(path)
         self.label.value = f'読込中：{Path(path).name}' if path else 'この行に出力PDFはありません'
         self.page.update()
         if path and not self.loading:
@@ -244,14 +256,18 @@ class BomPreview:
         finally:
             self.loading = False
 
-    async def launch(self, event):
-        if self.can_navigate() and self.index is not None and not self.opening_pdf:
-            path = self.paths[self.index]
-            if path:
-                self.key_repeat.stop()
-                self.opening_pdf = True
-                try:
-                    await self.open_pdf(path, False)
-                finally:
-                    self.opening_pdf = False
-                    await self.focus()
+    async def check_row(self, index, value):
+        if not self.can_navigate() or not 0 <= index < len(self.checkboxes):
+            return
+        row_key, checkbox = self.checkboxes[index]
+        if checkbox is not None and self.set_output_target(row_key, value):
+            checkbox.value = value
+            self.selection_changed = True
+            self.page.update()
+            await self.focus()
+
+    async def toggle_checked(self):
+        if self.index is not None:
+            _, checkbox = self.checkboxes[self.index]
+            if checkbox is not None:
+                await self.check_row(self.index, not checkbox.value)

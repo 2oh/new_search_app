@@ -138,17 +138,7 @@ class CompositeRows:
     def make_row(self, group, stacked, number):
         key = group['key']
         async def check(event):
-            if self.normal.busy():
-                return
-            if self.stock_view:
-                if not await self.commit([dict(g, selected=bool(event.control.value)) if g['key']==key else dict(g) for g in self.items]):
-                    self.sync_selection()
-                    self.page.update()
-            else:
-                self.selection.add(key) if event.control.value else self.selection.discard(key)
-                self.sync_selection()
-                self.page.update()
-            await self.focus_navigation()
+            await self.set_row_checked(key, bool(event.control.value))
         checkbox = ft.Checkbox(on_change=check)
         actions = [checkbox]
         if not self.stock_view and stacked:
@@ -379,7 +369,9 @@ class CompositeRows:
             return
         arrow = event.key.replace(' ', '')
         if arrow in ('Enter', 'NumpadEnter'):
-            await self.open_selected_candidate()
+            cached = self.row_cache.get(self.active_key)
+            if cached:
+                await self.set_row_checked(self.active_key, not cached['check'].value)
             return
         if arrow == 'ArrowRight':
             group = self.preview_group

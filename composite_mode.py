@@ -528,6 +528,19 @@ class CompositeMode(CompositeRows):
 
         await self.focus_navigation()
 
+    async def set_row_checked(self, key, value):
+        if self.normal.busy():
+            return
+        if self.stock_view:
+            if not await self.commit([dict(item, selected=value) if item['key'] == key else item for item in self.items]):
+                self.sync_selection()
+                self.page.update()
+        else:
+            self.selection.add(key) if value else self.selection.discard(key)
+            self.sync_selection()
+            self.page.update()
+        await self.focus_navigation()
+
     def update_clear_stock_action(self):
         locked = self.normal.busy() or self.preview_panel.visible
         self.clear_stock_button.disabled = bool(locked or self.load_error or not self.items)
@@ -545,7 +558,7 @@ class CompositeMode(CompositeRows):
             confirm_stock_removal(self.page, '部品ストック', len(keys), all_items, apply)
 
     async def move(self, key, offset):
-        if self.normal.busy():
+        if self.normal.busy() or self.preview_panel.visible:
             return
         items = deepcopy(self.items)
         index = next(i for i, item in enumerate(items) if item['key'] == key)
@@ -574,7 +587,6 @@ class CompositeMode(CompositeRows):
         self.filters.disabled = visible
         self.tab_bar.disabled = visible
         self.update_clear_stock_action()
-        self.list.disabled = visible
         for action in self.list_actions:
             action.disabled = visible
         if self.on_preview_visibility is not None:
@@ -639,8 +651,8 @@ class CompositeMode(CompositeRows):
         if not was_open:
             self.resize_rows()
         self.highlight_active()
+        self.set_candidate_navigation(False)
         if paths:
-            self.set_candidate_navigation(False)
             await self.select_candidate(0)
         else:
             self.page.update()
@@ -650,12 +662,8 @@ class CompositeMode(CompositeRows):
         multiple = self.preview_group and len(self.preview_group['pdfs']) > 1
         movement = ('↑↓ PDF候補 ｜ ← 部品へ' if active else
                     '↑↓ 部品 ｜ → PDF候補へ' if multiple else '↑↓ 部品')
-        self.preview_hint.value = movement + ' ｜ Enter PDFを開く ｜ Esc 閉じる'
+        self.preview_hint.value = movement + ' ｜ Enter チェックを切り替え ｜ Esc 閉じる'
         self.highlight_candidate()
-
-    async def open_selected_candidate(self):
-        if self.candidate_index is not None:
-            await self.open_candidate(self.candidate_index)
 
     async def open_candidate(self, index):
         if not self.can_navigate() or self.preview_group is None:

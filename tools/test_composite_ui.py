@@ -355,7 +355,7 @@ async def exercise(scope, destination):
     assert composite.preview_button.content == 'PDFプレビューを閉じる'
     assert 'Esc 閉じる' in composite.preview_hint.value
     assert scope['mode_row'].disabled and scope['folder_settings_row'].disabled
-    assert composite.filters.disabled and composite.tab_bar.disabled and composite.list.disabled
+    assert composite.filters.disabled and composite.tab_bar.disabled and not composite.list.disabled
     assert all(action.disabled for action in composite.list_actions)
     assert all(action.visible for action in composite.list_actions[:3]) and composite.add_button.visible
     assert composite.heading_box.height == heading_height and composite.preview_hint.visible
@@ -436,12 +436,19 @@ async def exercise(scope, destination):
     import flet as ft
     with patch.object(scope['external_url_launcher'], 'launch_url', new_callable=AsyncMock) as launch:
         await composite.navigate_key(SimpleNamespace(key='Enter'))
+        assert composite.selection == selection.symmetric_difference({group['key']})
+        launch.assert_not_awaited()
+        await next(card for card in composite.candidates.controls if card.data == 1).content.controls[1].on_click(None)
         launch.assert_awaited_once_with(Path(group['pdfs'][1]).as_uri(), mode=ft.LaunchMode.EXTERNAL_APPLICATION)
+    checkbox = composite.row_cache[group['key']]['check']
+    checkbox.value = not checkbox.value
+    await checkbox.on_change(SimpleNamespace(control=checkbox))
+    assert composite.selection == selection
     await composite.show_candidates(dict(group, pdfs=group['pdfs'][:1]))
     await composite.navigate_key(SimpleNamespace(key='ArrowRight'))
     assert composite.candidate_index == 0 and not composite.navigating_candidates
     with patch.object(normal, 'open_pdf', new_callable=AsyncMock) as open_pdf:
-        await composite.navigate_key(SimpleNamespace(key='Enter'))
+        await composite.candidates.controls[0].content.controls[1].on_click(None)
         open_pdf.assert_awaited_once_with(group['pdfs'][0], False)
     many = dict(group, pdfs=[str(destination / (f'{i}-' + '長いファイル名' * 12 + '.pdf')) for i in range(5)])
     with patch.object(composite, 'preview', new_callable=AsyncMock):
@@ -465,6 +472,13 @@ async def exercise(scope, destination):
     assert composite.tabs.selected_index == 1 and not composite.preview_panel.visible
     assert composite.candidate_index is None and not composite.navigating_candidates
     old_selection = [i["selected"] for i in composite.items]
+    await composite.show_candidates(composite.items[0])
+    await composite.navigate_key(SimpleNamespace(key='Enter'))
+    from composite_stock import load as load_part_stock
+    assert load_part_stock(composite.stock_path)[0]['selected'] is not old_selection[0]
+    await composite.navigate_key(SimpleNamespace(key='NumpadEnter'))
+    composite.close_preview()
+    assert [item['selected'] for item in composite.items] == old_selection
     await composite.invert_selection()
     assert [i["selected"] for i in composite.items] == [not x for x in old_selection]
     await composite.invert_selection()
@@ -613,7 +627,7 @@ async def exercise(scope, destination):
             'serialized row rebuilds remain mutable', 'closed preview clears keyboard target',
             'nanosecond workbook date display', 'research resets preview',
             'dialog restores status', 'visible top row selection', 'navigation focus routing',
-            'preview closes across modes', 'Enter opens selected PDF in external app',
+            'preview closes across modes', 'Enter and mouse toggle check; PDF icon opens external app',
             'held arrow stops on release']
 
 
