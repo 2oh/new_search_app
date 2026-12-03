@@ -57,14 +57,15 @@ def save(path, items):
 def merge_references(item, group):
     for occurrence in group['occurrences']:
         # Older stock entries lack mtime. Adding the same source again
-        # fills in its snapshot date without creating a duplicate.
-        identity = {k:v for k,v in occurrence.items() if k != 'mtime'}
+        # fills in its snapshot date and folder without creating a duplicate.
+        metadata = ('mtime', 'folder')
+        identity = {k:v for k,v in occurrence.items() if k not in metadata}
         existing = next((o for o in item['occurrences']
-            if {k:v for k,v in o.items() if k != 'mtime'} == identity), None)
+            if {k:v for k,v in o.items() if k not in metadata} == identity), None)
         if existing is None:
             item['occurrences'].append(deepcopy(occurrence))
-        elif 'mtime' in occurrence:
-            existing['mtime'] = occurrence['mtime']
+        else:
+            existing.update({key: occurrence[key] for key in metadata if key in occurrence})
     paths = {path_key(p) for p in item['pdfs']}
     for path in group['pdfs']:
         if path_key(path) not in paths:

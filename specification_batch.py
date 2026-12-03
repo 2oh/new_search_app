@@ -50,11 +50,18 @@ def main(argv=None):
         handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
         logger.addHandler(handler)
         logger.info('仕様Excel①を読み込みます：%s', source)
+        warning_count = 0
+
+        def warn(message):
+            nonlocal warning_count
+            warning_count += 1
+            logger.warning('%s', message)
+
         with operation_lock(paths['publish'] / '.specification-update.lock'), TemporaryDirectory() as temp:
             database = Path(temp) / 'specification.sqlite'
-            info = build(source, database, logger.warning)
+            info = build(source, database, warn)
             target = publish(database, paths['publish'])
-        logger.info('公開完了：%s / 車番 %s 件', target.name, info['count'])
+        logger.info('公開完了：%s / 車番 %s 件 / 警告 %d 件', target.name, info['count'], warning_count)
         return 0
     except Exception:
         logger.exception('仕様データの更新・公開に失敗しました。前回の公開版を維持します。')

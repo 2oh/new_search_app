@@ -7,6 +7,9 @@ import sys
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from flet.controls.base_control import BaseControl
+from flet.messaging.protocol import configure_encode_object_for_msgpack
+import msgpack
 import pandas as pd
 from test_ui_state import load
 
@@ -14,13 +17,20 @@ from test_ui_state import load
 async def run(root):
     app = load('layout_app', root / 'main.py')
     helper = load('layout_helper', root / 'tools/frozen_selftest.py')
+    encode = configure_encode_object_for_msgpack(BaseControl)
+
+    class PackedConnection(helper.MemoryConnection):
+        def send_message(self, message):
+            # Serialization records the previous control tree for real incremental updates.
+            msgpack.packb([message.action, message.body], default=encode, use_bin_type=True)
+
     with tempfile.TemporaryDirectory(prefix='table-layout-') as temp:
         cwd = Path.cwd()
         os.chdir(temp)
-        session = helper.Session(helper.MemoryConnection())
+        session = helper.Session(PackedConnection())
         session.start_updates_scheduler()
         page = session.page
-        session.get_page_patch()
+        msgpack.packb(session.get_page_patch(), default=encode, use_bin_type=True)
         token = helper._context_page.set(page)
         scope = {}
         profile = sys.getprofile()
@@ -95,6 +105,7 @@ async def run(root):
             preview.list.scroll_to = AsyncMock()
             await preview.button.on_click(None)
             assert preview.panel.visible and not scope['table_area'].visible
+            assert scope['table_area'].is_isolated()
             assert scope['preview_focus_overlay'].visible and all(c.visible for c in scope['bom_actions'])
             assert scope['table_header'].disabled and preview.hint.visible
             assert preview.heading.height == table.heading_row_height
@@ -121,6 +132,8 @@ async def run(root):
             assert hint_position.left == pdf_heading.controls[0].width + pdf_heading.spacing
             assert preview.list.controls[0].content.controls[1].content.value == current().at[0, '品名']
             assert preview.index == eligible[0] and len(preview.list.controls) == len(df)
+            preview_rows = tuple(preview.list.controls)
+            output_checkbox = scope['output_checkboxes'][eligible[1]]
             assert 'Esc 閉じる' in preview.hint.value and 'Enter チェックを切り替え' in preview.hint.value
             await preview.load()
             assert preview.image.visible and Path(preview.image.src).is_file()
@@ -155,27 +168,34 @@ async def run(root):
             assert current()['出力対象'].equals(expected)
             await page.on_keyboard_event(SimpleNamespace(key='Escape'))
             assert not preview.panel.visible and scope['table_area'].visible
+            assert not scope['table_area'].is_isolated()
             assert not preview.divider.control.visible
             assert not scope['preview_focus_overlay'].visible and all(c.visible for c in scope['bom_actions'])
             assert not scope['table_header'].disabled and not preview.hint.visible
             assert current()['出力対象'].equals(expected)
             assert scope['output_checkboxes'][key].value == bool(expected.loc[key])
-            for _ in range(5):
-                await preview.button.on_click(None)
-                session.get_page_patch()
-                assert len(preview.list.controls) == len(df)
-                await preview.close_button.on_click(None)
-                session.get_page_patch()
-                assert not preview.panel.visible
+            assert scope['output_checkboxes'][key] is output_checkbox
+            with patch.object(preview, 'prepare_rows', wraps=preview.prepare_rows) as prepare_rows:
+                for _ in range(5):
+                    await preview.button.on_click(None)
+                    assert preview.index == eligible[0]
+                    assert all(row is cached for row, cached in zip(preview.list.controls, preview_rows, strict=True))
+                    assert preview.checkboxes[eligible[1]][1].value == bool(expected.loc[key])
+                    await preview.close_button.on_click(None)
+                    assert not preview.panel.visible
+                prepare_rows.assert_not_called()
             box = scope['output_checkboxes'][0]
             box.value = False
             box.on_change(SimpleNamespace(control=box))
             assert not bool(current().at[0, '出力対象'])
+            assert preview.source is None
+            await preview.button.on_click(None)
+            assert preview.source is current() and preview.list.controls[0] is not preview_rows[0]
             scope['reset_extract_view']()
             assert not table.rows and len(table.columns) == 1
             assert table.min_width == 240 and scope['table_area'].expand
             assert not scope['bom_preview'].panel.visible
-            session.get_page_patch()
+            assert preview.source is None and not preview.list.controls
             print('PASS: BOM columns and toolbar, PDF preview row navigation and Enter, Esc, selection persistence, reset')
         finally:
             sys.setprofile(profile)

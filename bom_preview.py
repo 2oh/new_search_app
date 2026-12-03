@@ -20,6 +20,18 @@ def text_value(value):
     return '' if pd.isna(value) else str(value).strip()
 
 
+def pdf_status_color(status):
+    return {'未検出': ft.Colors.RED_700, '複数候補': ft.Colors.ORANGE_800}.get(status, ft.Colors.GREY_600)
+
+
+@ft.control('Container')
+class BomTableArea(ft.Container):
+    def is_isolated(self):
+        # While the preview covers the table, transmit its visibility without
+        # diffing every cell. Changes to the ordinary table are sent on close.
+        return not self.visible
+
+
 class BomPreview:
     def __init__(self, page, *, busy, make_preview, split_path, set_output_target):
         self.page, self.busy = page, busy
@@ -32,6 +44,9 @@ class BomPreview:
         self.pending = None
         self.loading = False
         self.checkboxes = []
+        self.source = None
+        self.rows = []
+        self.fixed_pdf_width = None
         self.selection_changed = False
         self.navigation_focused = False
         self.key_repeat = VerticalKeyRepeat(page, self.can_navigate, self.move_preview)
@@ -128,7 +143,10 @@ class BomPreview:
         self.panel.width = self.divider.fit(default, maximum)
         flexible = width - self.panel.width - fixed_width
         fixed_pdf = flexible * 5 / 7 < min_pdf
-        rows = [heading_columns, self.hint_strip.content, *(row.content for row in self.list.controls)]
+        if fixed_pdf == self.fixed_pdf_width:
+            return
+        self.fixed_pdf_width = fixed_pdf
+        rows = [heading_columns, self.hint_strip.content, *(row.content for row in self.rows)]
         for row in rows:
             pdf_cell = row.controls[PDF_COLUMN]
             pdf_cell.width = min_pdf if fixed_pdf else None
@@ -144,24 +162,46 @@ class BomPreview:
             self.close()
             self.page.update()
             return
+        if self.source is not df:
+            self.prepare_rows(df)
+        self.list.controls = list(self.rows)
+        self.resize()
+        self.set_visible(True)
+        first = next((index for index, path in enumerate(self.paths) if path), 0)
+        await self.select(first, scroll=True)
+        await self.focus()
+
+    def invalidate_rows(self):
+        self.source = None
+        self.paths = []
+        self.checkboxes.clear()
+        self.rows = []
+        self.list.controls = []
+
+    def prepare_rows(self, df):
+        self.invalidate_rows()
         rows = []
 
         def lines(value, *, color=None, max_lines=2):
             return ft.Text(value, size=14, max_lines=max_lines, no_wrap=max_lines == 1, color=color,
                 overflow=ft.TextOverflow.ELLIPSIS, tooltip=value or None)
 
-        for index, (row_key, row) in enumerate(df.iterrows()):
-            eligibility = text_value(row.get('出力可否', ''))
-            path = text_value(row.get('採用PDFパス', '')) if eligibility != '不可' else ''
+        columns = ['出力可否', '採用PDFパス', '品番', 'PG名', '候補状態', '出力対象', '品名', '材料']
+        entries = df.reindex(columns=columns, fill_value='').itertuples(name=None)
+        for index, entry in enumerate(entries):
+            row_key, eligibility, path, number, pg, result, selected, name, material = entry
+            eligibility = text_value(eligibility)
+            path = text_value(path) if eligibility != '不可' else ''
             self.paths.append(path)
-            identity = '\n'.join(filter(None, (text_value(row.get('品番', '')), text_value(row.get('PG名', '')))))
+            identity = '\n'.join(filter(None, (text_value(number), text_value(pg))))
             if path:
                 folder, filename = self.split_path(path)
                 pdf = ft.Column([lines(folder or str(Path(path).parent), max_lines=1),
                                  lines(filename, color=ft.Colors.PRIMARY, max_lines=1)],
                     spacing=0, tight=True)
             else:
-                pdf = lines(text_value(row.get('候補状態', '')) if eligibility != '不可' else '')
+                status = text_value(result) if eligibility != '不可' else ''
+                pdf = lines(status, color=pdf_status_color(status))
 
             async def click(event, index=index):
                 await self.select(index)
@@ -170,21 +210,18 @@ class BomPreview:
             async def change(event, index=index):
                 await self.check_row(index, bool(event.control.value))
 
-            checkbox = ft.Checkbox(value=bool(row.get('出力対象', False)), on_change=change) if path else None
+            checkbox = ft.Checkbox(value=bool(selected), on_change=change) if path else None
             self.checkboxes.append((row_key, checkbox))
             status = '対象' if eligibility == '可' else eligibility
             status_color = {'可': ft.Colors.GREEN_700, '不可': ft.Colors.RED_700}.get(eligibility)
             rows.append(ft.Container(self.columns([lines(str(index + 1)),
-                lines(text_value(row.get('品名', ''))),
-                lines(text_value(row.get('材料', ''))), lines(identity), lines(status, color=status_color), pdf, checkbox]),
+                lines(text_value(name)), lines(text_value(material)), lines(identity),
+                lines(status, color=status_color), pdf, checkbox]),
                 padding=6, height=ROW_HEIGHT, on_click=click,
                 border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT))))
-        self.list.controls = rows
-        self.resize()
-        self.set_visible(True)
-        first = next((index for index, path in enumerate(self.paths) if path), 0)
-        await self.select(first, scroll=True)
-        await self.focus()
+        self.rows = rows
+        self.source = df
+        self.fixed_pdf_width = None
 
     def set_visible(self, visible):
         self.panel.visible = self.listing.visible = self.key_target.visible = self.hint.visible = visible
@@ -198,12 +235,12 @@ class BomPreview:
         self.key_repeat.stop()
         self.generation += 1
         self.pending = None
+        if self.index is not None:
+            self.list.controls[self.index].bgcolor = None
+        self.list.controls = []
         self.index = None
         self.navigation_focused = False
-        self.paths = []
-        self.checkboxes.clear()
         self.offset, self.viewport = 0, None
-        self.list.controls = []
         self.image.visible = False
         self.set_visible(False)
         self.selection_changed = False
@@ -214,10 +251,12 @@ class BomPreview:
         index = max(0, min(len(self.paths) - 1, index))
         if self.index == index:
             return
-        if self.index is not None:
-            self.list.controls[self.index].bgcolor = None
+        previous = self.list.controls[self.index] if self.index is not None else None
+        if previous is not None:
+            previous.bgcolor = None
         self.index = index
-        self.list.controls[index].bgcolor = ft.Colors.SECONDARY_CONTAINER
+        row = self.list.controls[index]
+        row.bgcolor = ft.Colors.SECONDARY_CONTAINER
         path = self.paths[index]
         self.generation += 1
         self.pending = (self.generation, path) if path else None
@@ -247,12 +286,12 @@ class BomPreview:
                 except Exception as exc:
                     if generation == self.generation:
                         self.label.value = f'プレビューできません：{exc}'
-                        self.page.update()
+                        self.page.update(self.panel)
                 else:
                     if generation == self.generation:
                         self.image.src, self.image.visible = image, True
                         self.label.value = Path(path).name
-                        self.page.update()
+                        self.page.update(self.panel)
         finally:
             self.loading = False
 

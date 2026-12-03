@@ -201,8 +201,13 @@ class CompositeRows:
                 continue
             seen.add(source)
             original = occurrence['sheet']
-            maker, body_type = self.vehicle_specs.get(occurrence['product_id'], (None, None))
-            section = self.assy_aliases.get(original, original), body_type or ''
+            maker, _ = self.vehicle_specs.get(occurrence['product_id'], (None, None))
+            folder = occurrence.get('folder')
+            if not isinstance(folder, str):
+                path = Path(occurrence['path'])
+                folder = str(path.parent.relative_to(self.bom_root)) if self.bom_root and path.is_relative_to(self.bom_root) else ''
+            body_type = folder.replace('\\', '/').split('/', 1)[0]
+            section = self.assy_aliases.get(original, original), body_type if body_type != '.' else ''
             sheets.setdefault(section, []).append((occurrence, MAKER_PREFIX.get(maker, '')))
         entries = list(sheets.items())
         controls, height = [], 0
@@ -311,13 +316,12 @@ class CompositeRows:
         self.heading_assy.visible = not compact
         # Row padding consumes 12px; the external preview does not.
         self.heading_assy.width = max(0, right_width - 12)
-        name_width = (min(190, max(ASSY_NAME_WIDTH, int(self.heading_assy.width * .43)))
-                      if self.vehicle_specs else ASSY_NAME_WIDTH)
-        columns = max(1, int((self.heading_assy.width - name_width - 6 + ASSY_LABEL_GAP)
+        assy_name_width = min(190, max(ASSY_NAME_WIDTH, int(self.heading_assy.width * .43)))
+        columns = max(1, int((self.heading_assy.width - assy_name_width - 6 + ASSY_LABEL_GAP)
                              // (ASSY_LABEL_WIDTH + ASSY_LABEL_GAP)))
-        reflow_assy = self.assy_columns != columns or self.assy_name_width != name_width
+        reflow_assy = self.assy_columns != columns or self.assy_name_width != assy_name_width
         self.assy_columns = columns
-        self.assy_name_width = name_width
+        self.assy_name_width = assy_name_width
         for group in self.groups():
             cached = self.row_cache.get(group['key'])
             if cached is None:

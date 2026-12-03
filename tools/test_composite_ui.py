@@ -92,14 +92,14 @@ async def exercise(scope, destination):
         assert await composite.sync_sources(publication) == ''
     assert composite.vehicle_specs == {'0001': ('日野', 'スライド'), '1002': ('三菱ふそう', 'セルフ')}
     original_occurrence = group['occurrences'][0]
-    same_sheet = dict(original_occurrence, path=str(destination/'second.xlsx'), product_id='1002')
-    missing = dict(original_occurrence, path=str(destination/'third.xlsx'), product_id='1003')
+    same_sheet = dict(original_occurrence, path=str(destination/'second.xlsx'), product_id='1002', folder='タイプB')
+    missing = dict(original_occurrence, path=str(destination/'third.xlsx'), product_id='1003', folder='')
     assy, _ = composite.assy_cell(dict(group, occurrences=[original_occurrence, same_sheet, missing]), True)
     *sections, collapse = assy.content.controls
     assert collapse.content == '折りたたむ'
     sections = [line.content.controls for line in sections]
     base = composite.assy_aliases.get(original_occurrence['sheet'], original_occurrence['sheet'])
-    assert [row[0].value for row in sections] == [f'{base}（スライド）', f'{base}（セルフ）', base]
+    assert [row[0].value for row in sections] == [f'{base}（タイプA）', f'{base}（タイプB）', base]
     assert all(row[0].max_lines == 1 for row in sections)
     links = [row[1].controls[0].controls[0] for row in sections]
     assert [link.content.value for link in links] == ['H0001', 'F1002', '1003']
@@ -117,6 +117,7 @@ async def exercise(scope, destination):
         assert panel.title.value == '条件設定'
         names = [row.controls[0].content for row in panel.content.controls if isinstance(row, ft.Row)]
         assert names.index('排ガス規制') + 1 == names.index('車型')
+        assert '対象架装種別' in names and '架装種別' not in names
         await composite.specification.choose('maker')
         dialog = show_dialog.call_args.args[0]
         for checkbox in dialog.content.controls[1].controls:
@@ -238,7 +239,7 @@ async def exercise(scope, destination):
     composite.replace_assy_aliases({original['sheet']: '台枠', 'ASSY2': '台枠'})
     assy, _ = composite.assy_cell(dict(group, occurrences=[original, converted]), True)
     section, = assy.content.controls
-    assert section.content.controls[0].value == '台枠'
+    assert section.content.controls[0].value == '台枠（タイプA）'
     labels = section.content.controls[1].controls[0].controls
     assert labels[1].tooltip.endswith('元シート名：ASSY2')
     with patch.object(composite, 'open_occurrence', new_callable=AsyncMock) as opened:
@@ -697,6 +698,12 @@ async def serialized_row_lifecycle(destination):
         session.page.width = 1920
         mode.resize_rows()
         assert mode.assy_columns > narrow
+        for width in (1200, 1920, 2560):
+            session.page.width = width
+            mode.resize_rows()
+            headings = mode.heading.controls[0].controls
+            for row in mode.row_cache.values():
+                assert [cell.width for cell in row['core'].controls] == [cell.width for cell in headings]
         pack(session.get_page_patch())
     finally:
         session.close()

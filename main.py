@@ -18,7 +18,7 @@ from reference_data import ReferenceData
 from app_theme import apply_theme
 from normal_mode import NormalMode
 from composite_mode import CompositeMode
-from bom_preview import BomPreview, HEADING_HEIGHT as BOM_HEADING_HEIGHT
+from bom_preview import BomPreview, BomTableArea, HEADING_HEIGHT as BOM_HEADING_HEIGHT, pdf_status_color
 from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING
 from part_rules import eligible as part_eligible, is_zero_quantity, rename_material
 from pdf_catalog import snapshot_paths
@@ -29,8 +29,8 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.24"
-PDF_PREVIEW_DPI = 180
+APP_VERSION = "v1.4.25"
+PDF_PREVIEW_DPI = 240
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
 OUTPUT_FILENAME_LABEL = APP_VERSION
@@ -1754,7 +1754,6 @@ def main(page: ft.Page):
     bom_actions = []
 
     async def toggle_bom_preview(event):
-        sync_table_state_to_current_df()
         await bom_preview.toggle(current_df)
 
     bom_preview.button.on_click = toggle_bom_preview
@@ -1764,6 +1763,8 @@ def main(page: ft.Page):
         nonlocal current_df
 
         current_df = df.copy()
+        if not bom_preview.panel.visible:
+            bom_preview.invalidate_rows()
 
         search_text_fields.clear()
         output_checkboxes.clear()
@@ -2147,13 +2148,15 @@ def main(page: ft.Page):
                     continue
 
                 if c == "候補確認":
-                    if (not is_output_ineligible(row)) and row.get("候補状態") in ("複数候補", "手動採用"):
+                    status = row.get("候補状態")
+                    if (not is_output_ineligible(row)) and status in ("複数候補", "手動採用"):
                         content = ft.Button(
                             "選択",
                             tooltip="候補PDFを選択",
                             on_click=lambda e, row_index=idx: on_select_pdf_candidate(row_index),
                             style=create_button_style(
-                                ft.Colors.AMBER_500, ft.Colors.AMBER_200,
+                                ft.Colors.AMBER_200 if status == "手動採用" else ft.Colors.AMBER_500,
+                                ft.Colors.AMBER_100 if status == "手動採用" else ft.Colors.AMBER_200,
                                 color=ft.Colors.BLACK,
                             ),
                         )
@@ -2279,14 +2282,8 @@ def main(page: ft.Page):
                         adopted_pdf_path = str(row.get("採用PDFパス", "") or "").strip()
                         candidate_status = str(row.get("候補状態", "") or "").strip()
 
-                        if adopted_pdf_path:
-                            text_color = None
-                        elif candidate_status == "未検出":
-                            text_color = ft.Colors.RED_700
-                        elif candidate_status == "複数候補":
-                            text_color = ft.Colors.ORANGE_800
-                        else:
-                            text_color = ft.Colors.GREY_600
+                        if not adopted_pdf_path:
+                            text_color = pdf_status_color(candidate_status)
 
                     elif c == "出力可否":
                         if str(display_value).strip() == "不可":
@@ -2397,6 +2394,7 @@ def main(page: ft.Page):
         message.value = ""
 
         bom_preview.close()
+        bom_preview.invalidate_rows()
 
         page.update()
 
@@ -3759,7 +3757,7 @@ def main(page: ft.Page):
 
     # DataTable2 owns both scroll axes and pins its header internally.
     # Give it bounded space: an outer scrolling Column would unbound its height.
-    table_area = ft.Container(ft.Column([
+    table_area = BomTableArea(ft.Column([
         ft.Container(height=HINT_HEIGHT),
         ft.Container(table, expand=True),
     ], spacing=0), expand=True)
@@ -3769,7 +3767,10 @@ def main(page: ft.Page):
         table_header.disabled = visible
         lock_preview_controls(visible)
         if not visible and bom_preview.selection_changed:
-            render_table_from_df(current_df)
+            refresh_header = pdf_action_state.get('refresh_header')
+            if refresh_header:
+                refresh_header()
+            update_pdf_export_button()
 
     bom_preview.on_visibility = lock_bom_preview
     table_toolbar = ft.Row([ft.Container(bom_preview.key_target, width=1, height=1),

@@ -130,8 +130,10 @@ class CompositeMode(CompositeRows):
         self.page.update()
 
     def refresh_index_label(self):
+        self.bom_root = None
         try:
             info = catalog.metadata(self.database)
+            self.bom_root = Path(info['root'])
             updated = format_updated(info['updated'])
             self.index_label.value = f'構成部品表：{updated}'
         except Exception:
@@ -217,7 +219,7 @@ class CompositeMode(CompositeRows):
         return cleared
 
     async def choose_folders(self, event=None):
-        await self.choose('folders', '対象種別')
+        await self.choose('folders', '対象架装種別')
 
     async def choose_sheets(self, event=None):
         await self.choose('sheets', '対象ASSY')
@@ -264,14 +266,14 @@ class CompositeMode(CompositeRows):
             dismissed()
             self.page.pop_dialog()
 
-        rows = [field_row('folders', '対象種別', self.choose_folders),
+        rows = [field_row('folders', '対象架装種別', self.choose_folders),
                 field_row('sheets', '対象ASSY', self.choose_sheets), ft.Divider()]
         if not has_specification:
             rows.append(ft.Text('仕様DB未取得。配信後に「最新データ取得」を実行してください。', size=12))
         fields = specification_catalog.FIELDS
         display_order = dict.fromkeys(('customer', 'maker', 'model', 'emissions', 'model_code', *fields))
         rows.extend(field_row(field, fields[field], specification_handler(field), disabled=not has_specification)
-                    for field in display_order)
+                    for field in display_order if field != 'body_type')
         self.refresh_filter_labels()
         width = min(1100, max(420, (self.page.width or 1400) - 140))
         height = min(620, max(210, (self.page.height or 800) - 210))

@@ -23,7 +23,7 @@ def make_workbook(path, *, duplicate=False):
         3: {2: '０００１-枝番', 5: 'Ａ社 ﾃｽﾄ', 6: '日産ﾃﾞｨｰｾﾞﾙ', 7: 'A B C', 8: '２ＡＢ－ＣＤ－１２',
             9: '１２', 10: 'A 型', 11: 'ｸﾚｰﾝ付', 12: 'ﾃ ｽﾄ', 18: '２４８５', 26: '２０００', 27: '有'},
         4: {2: '0002', 6: '扶桑', 8: '無効', 9: '９'},
-        5: {2: '0002' if duplicate else '0013', 8: 'ABC-12'},
+        5: {2: '0002' if duplicate else '0013', 8: 'ＡＢＣ-特装／１２'},
         6: {2: '0004', 6: '三菱ふそう', 12: 'ABC', 18: '2500mm'},
         7: {},
         8: {2: 6, 6: '日野', 18: 2500},
@@ -63,24 +63,25 @@ class SpecificationBatchTest(unittest.TestCase):
                 rows = db.execute('SELECT * FROM specifications ORDER BY vehicle').fetchall()
             self.assertEqual([row['vehicle'] for row in rows], ['0001', '0002', '0004', '0006', '0007', '0013'])
             self.assertNotIn('last_vehicle', rows[0].keys())
-            self.assertEqual(tuple(rows[0])[1:], (3, 'Ａ社テスト', 'ＵＤ', 'ＡＢＣ', 'CD-12', '2AB', '１２', 'Ａ型',
+            self.assertEqual(tuple(rows[0])[1:], (3, 'Ａ社テスト', 'ＵＤ', 'ＡＢＣ', 'CD－12', '2AB', '１２', 'Ａ型',
                                                   'クレーン', 'テスト', '2486', '２０００', '有り'))
-            self.assertIsNone(rows[1]['model_code'])
+            self.assertEqual(rows[1]['model_code'], '無効')
             self.assertEqual((rows[2]['maker'], rows[2]['deck_width'], rows[2]['crane_jack'],
                               rows[2]['ladder']), ('三菱ふそう', None, 'ジャッキ', '無し'))
             self.assertEqual(rows[3]['crane_jack'], 'なし')
-            self.assertEqual((rows[-1]['model_code'], rows[-1]['emissions']), ('ABC-12', None))
+            self.assertEqual((rows[-1]['model_code'], rows[-1]['emissions']), ('特装／12', 'ABC'))
             self.assertEqual(matching_vehicles(database, {'maker': ['ＵＤ', '日野'], 'deck_width': ['2486', '2500']}),
                              {'0001', '0006'})
             self.assertEqual(matching_vehicles(database, {'maker': ['該当なし']}), set())
             self.assertEqual(set(options(database, 'maker')), {'ＵＤ', '三菱ふそう', '日野', 'いすゞ'})
             self.assertEqual(options(database, 'gvw'), ['９', '１２'])
-            self.assertEqual(options(database, 'emissions'), ['2AB'])
+            self.assertEqual(options(database, 'emissions'), ['2AB', 'ABC'])
             self.assertEqual(vehicle_details(database)['0001'], ('ＵＤ', 'Ａ型'))
-            self.assertIn('R6 / 車番 0004', captured.getvalue())
+            self.assertIn('登録詳細一覧!R6 / 車番 0004 / 荷台幅', captured.getvalue())
             self.assertIn('B10', captured.getvalue())
-            self.assertIn('H4', captured.getvalue())
+            self.assertNotIn('H4', captured.getvalue())
             self.assertNotIn('B7', captured.getvalue())
+            self.assertIn('警告 2 件', captured.getvalue())
 
             make_workbook(source, duplicate=True)
             with redirect_stdout(captured):

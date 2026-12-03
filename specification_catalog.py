@@ -31,6 +31,7 @@ HEADERS = {2: '架装No.', 5: 'ユーザー名', 6: '車両仕様', 7: '車種',
 MAKERS = {'日産ﾃﾞｨｰｾﾞﾙ': 'ＵＤ', '扶桑': '三菱ふそう'}
 ASCII_FULL = str.maketrans({chr(n): chr(n + 0xFEE0) for n in range(33, 127)} | {' ': '　'})
 FULL_ASCII = {ord(value): key for key, value in ASCII_FULL.items()}
+FULL_ALNUM = {key: value for key, value in FULL_ASCII.items() if chr(value).isalnum()}
 HALF_KANA = re.compile(r'[\uff61-\uff9f]+')
 
 
@@ -57,28 +58,28 @@ def vehicle_number(cell):
 
 
 def row_values(row, row_number, number, warn):
-    def validated(column, pattern, *, preserve=False):
+    def quantity(column, label):
         raw = value(row[column - 1])
-        normalized = raw.translate(FULL_ASCII)
-        if normalized and not re.fullmatch(pattern, normalized):
-            warn(f'{get_column_letter(column)}{row_number} / 車番 {number} / 想定外の値 {raw!r}')
+        if raw and not re.fullmatch(r'[0-9]+', raw.translate(FULL_ASCII)):
+            warn(f'{SHEET}!{get_column_letter(column)}{row_number} / 車番 {number} / {label} / '
+                 f'想定外の値 {raw!r} を未設定にしました')
             return None
-        return (raw if preserve else normalized) or None
+        return raw or None
 
     customer, maker, model = (value(row[i]) for i in (4, 5, 6))
     body, crane_flag, crane_maker = (value(row[i]) for i in (9, 10, 11))
-    model_code = validated(8, r'[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*')
+    model_code = value(row[7]).translate(FULL_ALNUM)
     emissions = None
-    if model_code and model_code.startswith('2') and model_code[3:4] == '-':
+    if model_code[3:4] in ('-', '－'):
         emissions, model_code = model_code[:3], model_code[4:]
     crane = full_width(crane_flag) == 'クレーン付'
-    deck_width = validated(18, r'[0-9]+', preserve=True)
+    deck_width = quantity(18, '荷台幅')
     if deck_width and deck_width.translate(FULL_ASCII) == '2485':
         deck_width = '2486'
     return (full_width(customer) or None, MAKERS.get(maker, maker or None), full_width(model) or None,
-            model_code, emissions, validated(9, r'[0-9]+', preserve=True), full_width(body) or None,
+            model_code or None, emissions, quantity(9, 'GVW'), full_width(body) or None,
             'クレーン' if crane else ('ジャッキ' if crane_maker else 'なし'), full_width(crane_maker) or None,
-            deck_width, validated(26, r'[0-9]+', preserve=True),
+            deck_width, quantity(26, '鳥居幅'),
             '有り' if '有' in full_width(value(row[26])) else '無し')
 
 
@@ -99,7 +100,7 @@ def source_records(source, warn):
             number = vehicle_number(cell)
             if number is None:
                 if any(value(entry) for entry in row):
-                    warn(f'B{row_number} / 車番の先頭4桁を取得できません / 元の値 {value(cell)!r}')
+                    warn(f'{SHEET}!B{row_number} / 架装番号 {value(cell)!r} / 車番の先頭4桁を取得できないため行をスキップしました')
                 continue
             if number in seen:
                 raise ValueError(f'B{row_number} / 車番 {number} が重複しています')
