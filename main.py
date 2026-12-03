@@ -29,7 +29,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.25"
+APP_VERSION = "v1.4.26"
 PDF_PREVIEW_DPI = 240
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -39,7 +39,7 @@ DEBUG = False
 PDF_FILE_NAME_COLOR = ft.Colors.PRIMARY
 PDF_FILE_NAME_HOVER_COLOR = ft.Colors.TERTIARY
 
-OUTPUT_PDF_COLUMN_WIDTH = 343
+OUTPUT_PDF_COLUMN_WIDTH = 394
 
 def debug_print(*args, **kwargs):
     if DEBUG:
@@ -1119,7 +1119,7 @@ def main(page: ft.Page):
             page.update()
             return
 
-        if pdf_action_state["processing"]:
+        if pdf_action_state["processing"] or bom_preview.candidate_dialog_open:
             return
 
         sync_table_state_to_current_df()
@@ -1303,8 +1303,6 @@ def main(page: ft.Page):
             """
             if pdf_action_state["processing"]:
                 return
-            sync_table_state_to_current_df()
-
             previous_adopted_pdf = str(
                 current_df.at[row_index, "採用PDFパス"] or ""
             ).strip()
@@ -1481,12 +1479,15 @@ def main(page: ft.Page):
             ),
         )
 
-        def close_dialog(e):
+        def close_dialog(e, *, dismissed=False):
             nonlocal current_df
             nonlocal candidate_preview_request_id
             nonlocal candidate_preview_current_path
             nonlocal candidate_preview_pending_path
             nonlocal candidate_dialog_is_open
+
+            if not candidate_dialog_is_open:
+                return
 
             # ダイアログが閉じられたことを記録する
             candidate_dialog_is_open = False
@@ -1504,7 +1505,10 @@ def main(page: ft.Page):
             render_table_from_df(current_df)
 
             # ダイアログを閉じる
-            page.pop_dialog()
+            if not dismissed:
+                page.pop_dialog()
+            if bom_preview.candidate_dialog_open:
+                page.run_task(bom_preview.refresh_candidate, current_df, row_index)
             page.update()
 
         ok_button = ft.Button(
@@ -1514,6 +1518,7 @@ def main(page: ft.Page):
 
         dialog = ft.AlertDialog(
             modal=True,
+            on_dismiss=lambda e: close_dialog(e, dismissed=True),
             title=ft.Text("PDF候補を選択"),
             content=ft.Container(
                 width=1740,
@@ -1565,6 +1570,9 @@ def main(page: ft.Page):
 
         initial_preview_pdf = selected_pdf.value
 
+        if bom_preview.panel.visible:
+            bom_preview.candidate_dialog_open = True
+            bom_preview.key_repeat.stop()
         page.show_dialog(dialog)
         page.update()
 
@@ -1748,9 +1756,24 @@ def main(page: ft.Page):
         checkbox.value = selected
         return True
 
+    def create_candidate_button(row_index, status):
+        if not isinstance(status, str) or status not in ("複数候補", "手動採用"):
+            return None
+        adopted = status == "手動採用"
+        return ft.Button(
+            "選択",
+            tooltip="候補PDFを選択",
+            on_click=lambda e: on_select_pdf_candidate(row_index),
+            style=create_button_style(
+                ft.Colors.AMBER_200 if adopted else ft.Colors.AMBER_500,
+                ft.Colors.AMBER_100 if adopted else ft.Colors.AMBER_200,
+                color=ft.Colors.BLACK,
+            ),
+        )
+
     bom_preview = BomPreview(page, busy=lambda: pdf_action_state["processing"],
         make_preview=create_pdf_preview_image, split_path=split_pdf_path_for_two_line_display,
-        set_output_target=set_preview_output_target)
+        set_output_target=set_preview_output_target, candidate_button=create_candidate_button)
     bom_actions = []
 
     async def toggle_bom_preview(event):
@@ -1962,7 +1985,7 @@ def main(page: ft.Page):
         # DataTable2 uses explicit widths rather than measuring every cell.
         # Widths include cell padding; keep room for two-line values and badges.
         column_widths = {
-            "項番": 46, "品名": 180, "材料": 224, "品番PG名": 182,
+            "項番": 46, "品名": 230, "材料": 168, "品番PG名": 137,
             "数量": 64, "数量セル色": 48, "出力可否": 84,
             "検索用文字列": 117, "共通": 48, "候補確認": 88,
             "採用PDFパス": OUTPUT_PDF_COLUMN_WIDTH + 12,
@@ -1978,12 +2001,16 @@ def main(page: ft.Page):
                     width = max(width, 60 + 8 * len(str(badge_counts[c])))
                 widths[c] = width
             table.min_width = sum(widths.values()) + 16
+            flexible_columns = {
+                "品名": dt2.DataColumnSize.L,
+                "材料": dt2.DataColumnSize.S,
+                "採用PDFパス": dt2.DataColumnSize.L,
+            }
             table.columns = [
                 dt2.DataColumn2(
                     create_header_label(c, badge_counts),
-                    # One flexible column receives spare room on wide screens.
-                    fixed_width=None if c == "採用PDFパス" else widths[c],
-                    size=dt2.DataColumnSize.M,
+                    fixed_width=None if c in flexible_columns else widths[c],
+                    size=flexible_columns.get(c, dt2.DataColumnSize.M),
                 )
                 for c in display_columns
             ]
@@ -2148,20 +2175,7 @@ def main(page: ft.Page):
                     continue
 
                 if c == "候補確認":
-                    status = row.get("候補状態")
-                    if (not is_output_ineligible(row)) and status in ("複数候補", "手動採用"):
-                        content = ft.Button(
-                            "選択",
-                            tooltip="候補PDFを選択",
-                            on_click=lambda e, row_index=idx: on_select_pdf_candidate(row_index),
-                            style=create_button_style(
-                                ft.Colors.AMBER_200 if status == "手動採用" else ft.Colors.AMBER_500,
-                                ft.Colors.AMBER_100 if status == "手動採用" else ft.Colors.AMBER_200,
-                                color=ft.Colors.BLACK,
-                            ),
-                        )
-                    else:
-                        content = ft.Text("")
+                    content = None if is_output_ineligible(row) else create_candidate_button(idx, row.get("候補状態"))
 
                     cells.append(
                         ft.DataCell(
@@ -3644,8 +3658,8 @@ def main(page: ft.Page):
     composite_mode = CompositeMode(page, normal_mode, rules=config.get("search_exclusion_rules", []),
         button_style=BUTTON_STYLE_PRIMARY, selection_style=BUTTON_STYLE_SECONDARY)
     def lock_preview_controls(visible):
-        mode_row.disabled = folder_settings_row.disabled = visible
-        preview_focus_overlay.visible = visible
+        mode_form.disabled = folder_settings_row.disabled = reference_panel.disabled = visible
+        data_settings_button.disabled = data_sync_control.disabled = visible
 
     async def restore_preview_focus():
         if bom_preview.can_navigate():
@@ -3722,8 +3736,9 @@ def main(page: ft.Page):
     reference_panel = ft.Container(reference_data.view, expand=True)
     reference_separator = ft.Container(ft.VerticalDivider(width=12, thickness=1), height=112, width=12)
     normal_mode.sync_button.height = 36
+    data_sync_control = ft.Container(normal_mode.sync_button)
     reference_actions = ft.Column([data_settings_button,
-        ft.Row([normal_mode.sync_button, exit_button], spacing=8, alignment=ft.MainAxisAlignment.END)], width=232, spacing=4,
+        ft.Row([data_sync_control, exit_button], spacing=8, alignment=ft.MainAxisAlignment.END)], width=232, spacing=4,
         horizontal_alignment=ft.CrossAxisAlignment.END)
     mode_row.controls = [mode_form, reference_separator, reference_panel, reference_actions]
     folder_settings_row.controls[0] = normal_mode.root_display
@@ -3742,18 +3757,14 @@ def main(page: ft.Page):
             spacing=8,
         ),
         padding=ft.Padding.only(left=4, right=4, top=4, bottom=6),
+        bgcolor=ft.Colors.TRANSPARENT,
     )
 
     async def refocus_preview_after_header_click(event):
         await restore_preview_focus()
 
-    # Include space between the disabled fields so clicks there also restore
-    # the keyboard target after Flutter handles the pointer event.
-    preview_focus_overlay = ft.GestureDetector(
-        content=ft.Container(bgcolor=ft.Colors.TRANSPARENT),
-        left=0, right=0, top=0, bottom=0, visible=False,
-        on_tap=refocus_preview_after_header_click,
-    )
+    # Handle unused header space without intercepting the Exit button's tap.
+    header_gestures = ft.GestureDetector(content=fixed_controls, on_tap=refocus_preview_after_header_click)
 
     # DataTable2 owns both scroll axes and pins its header internally.
     # Give it bounded space: an outer scrolling Column would unbound its height.
@@ -3783,7 +3794,7 @@ def main(page: ft.Page):
 
     layout = ft.Column(
         [
-            ft.Stack([fixed_controls, preview_focus_overlay], fit=ft.StackFit.PASS_THROUGH),
+            header_gestures,
             table_toolbar,
             result_area,
             normal_mode.view,

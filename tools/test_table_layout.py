@@ -43,6 +43,7 @@ async def run(root):
             sys.setprofile(capture)
             app.main(page)
             sys.setprofile(profile)
+            assert scope['header_gestures'].on_tap is scope['refocus_preview_after_header_click']
             table = scope['table']
             assert table.fixed_top_rows == 1
             assert table.data_row_height >= 72
@@ -52,11 +53,17 @@ async def run(root):
             await scope['on_extract_click'](None)
             df = pd.concat([current()] * 15, ignore_index=True)
             pdfs = sorted((root / 'tools/fixtures/pdfs').rglob('*.pdf'))
-            assert len(pdfs) >= 2
+            assert len(pdfs) >= 3
             eligible = list(df.index[df['出力可否'] == '可'])
             df.loc[eligible[:2], '採用PDFパス'] = [str(path) for path in pdfs[:2]]
+            candidate_key = eligible[1]
+            duplicate_key = eligible[2]
+            df.at[duplicate_key, '採用PDFパス'] = str(pdfs[1])
+            df.at[candidate_key, '候補状態'] = '手動採用'
+            df.at[candidate_key, '候補PDFパス一覧'] = [str(path) for path in pdfs[1:]]
             df.at[eligible[0], '出力対象'] = True
             df.loc[0, '品名'] = '長い部品名称' * 40 + '\n結合相手'
+            df = scope['apply_duplicate_output_defaults'](scope['update_adopted_pdf_duplicate_info'](df))
             scope['render_table_from_df'](df)
             selection = current()['出力対象'].copy()
             for width in (1200, 1920, 1699, 1700, 1200):
@@ -83,7 +90,7 @@ async def run(root):
             assert preview.listing.controls[:2] == [preview.hint_strip, preview.heading]
             assert preview.hint_strip.height == scope['table_area'].content.controls[0].height
             assert preview.panel.margin.top == preview.hint_strip.height
-            hint_position = preview.hint_strip.content.controls[-2].content.controls[0]
+            hint_position = preview.hint_strip.content.controls[-3].content.controls[0]
             assert hint_position.content is preview.hint
             assert scope['table_header'].controls == scope['bom_actions']
             pdf_column = next(column for column in table.columns
@@ -96,9 +103,12 @@ async def run(root):
                         for column in table.columns]
             assert headings == ['項番', '品名', '材料', '品番/PG名', '数量', 'セル色', '抽出対象',
                                 '検索文字列', '共通', '複数候補', '出力PDF', '重複', '出力'], headings
-            assert {column.label.value: column.fixed_width for column in table.columns
-                    if isinstance(column.label, app.ft.Text) and column.label.value in ('品名', '材料')} == {
-                        '品名': 180, '材料': 224}
+            assert {name for name, column in zip(headings, table.columns) if column.fixed_width is None} == {
+                '品名', '材料', '出力PDF'}
+            columns_by_name = dict(zip(headings, table.columns))
+            assert columns_by_name['品番/PG名'].fixed_width == 137
+            assert columns_by_name['材料'].size.name == 'S'
+            assert columns_by_name['品名'].size.name == columns_by_name['出力PDF'].size.name == 'L'
             export_group = scope['bom_actions'][-1]
             assert export_group.controls == [scope['pdf_action_state']['export_button'], scope['result_csv_checkbox']]
             preview.key_target.focus = AsyncMock()
@@ -106,7 +116,14 @@ async def run(root):
             await preview.button.on_click(None)
             assert preview.panel.visible and not scope['table_area'].visible
             assert scope['table_area'].is_isolated()
-            assert scope['preview_focus_overlay'].visible and all(c.visible for c in scope['bom_actions'])
+            assert scope['header_gestures'].on_tap and all(c.visible for c in scope['bom_actions'])
+            assert scope['mode_form'].disabled and scope['data_settings_button'].disabled
+            assert scope['data_sync_control'].disabled and not scope['reference_actions'].disabled
+            exit_button = scope['exit_button']
+            assert not exit_button.disabled and not scope['mode_row'].disabled
+            with patch.object(page.window, 'close', new_callable=AsyncMock) as close_window:
+                await exit_button.on_click(None)
+                close_window.assert_awaited_once()
             assert scope['table_header'].disabled and preview.hint.visible
             assert preview.heading.height == table.heading_row_height
             assert preview.divider.control.visible
@@ -114,14 +131,16 @@ async def run(root):
             preview.divider.control.on_horizontal_drag_start(SimpleNamespace(global_position=SimpleNamespace(x=600)))
             await preview.divider.control.on_horizontal_drag_end(SimpleNamespace(global_position=SimpleNamespace(x=-500)))
             assert preview.panel.width > original_width
-            assert preview.heading.content.controls[-2].width == 220
+            assert preview.heading.content.controls[-3].width == 220
             assert preview.index == eligible[0]
             preview.divider.adjustment = 0
             preview.resize()
             preview_columns = preview.heading.content.controls
-            assert [c.content.value for c in preview_columns[:-2]] == ['項番', '品名', '材料', '品番/PG名', '抽出対象']
+            assert [c.content.value for c in preview_columns[:-3]] == [
+                '項番', '品名', '材料', '品番/PG名', '抽出対象', '複数候補']
+            assert preview_columns[-2].content.value == '重複'
             assert preview_columns[-1].content.value == '出力対象'
-            pdf_heading = preview_columns[-2].content
+            pdf_heading = preview_columns[-3].content
             assert pdf_heading.controls[0].value == '出力PDF'
             assert pdf_heading.controls[0].weight == pdf_column.label.controls[0].weight == app.ft.FontWeight.BOLD
             assert pdf_heading.controls[0].size == pdf_column.label.controls[0].size
@@ -149,7 +168,9 @@ async def run(root):
             key, checkbox = preview.checkboxes[eligible[1]]
             row = preview.list.controls[eligible[1]].content
             assert row.controls[-1].content is checkbox and row.controls[-1].alignment == app.ft.Alignment.CENTER
-            assert row.controls[-2].content.controls[1].value == pdfs[1].name
+            assert row.controls[-3].content.controls[1].value == pdfs[1].name
+            assert row.controls[-2].content.value == '1件目'
+            assert preview.list.controls[duplicate_key].content.controls[-2].content.value == '2件目→'
             await page.on_keyboard_event(SimpleNamespace(key='Enter'))
             assert current()['出力対象'].equals(selection)
             preview.key_target.on_focus(None)
@@ -170,7 +191,8 @@ async def run(root):
             assert not preview.panel.visible and scope['table_area'].visible
             assert not scope['table_area'].is_isolated()
             assert not preview.divider.control.visible
-            assert not scope['preview_focus_overlay'].visible and all(c.visible for c in scope['bom_actions'])
+            assert scope['header_gestures'].on_tap and all(c.visible for c in scope['bom_actions'])
+            assert not scope['data_sync_control'].disabled and not scope['data_settings_button'].disabled
             assert not scope['table_header'].disabled and not preview.hint.visible
             assert current()['出力対象'].equals(expected)
             assert scope['output_checkboxes'][key].value == bool(expected.loc[key])
@@ -191,12 +213,48 @@ async def run(root):
             assert preview.source is None
             await preview.button.on_click(None)
             assert preview.source is current() and preview.list.controls[0] is not preview_rows[0]
+            candidate_button = preview.list.controls[candidate_key].content.controls[-4].content
+            assert candidate_button.content == '選択'
+            candidate_button.on_click(None)
+            dialog = next(dialog for dialog in page._dialogs.controls
+                          if dialog.open and isinstance(dialog, app.ft.AlertDialog))
+            assert dialog.title.value == 'PDF候補を選択'
+            assert preview.candidate_dialog_open and not preview.can_navigate()
+            await page.on_keyboard_event(SimpleNamespace(key='Escape'))
+            assert preview.panel.visible
+            radios = next(control for control in walk(dialog.content) if isinstance(control, app.ft.RadioGroup))
+            radios.value = '__NO_ADOPTED_PDF__'
+            radios.on_change(SimpleNamespace(control=radios))
+            assert not current().at[candidate_key, '採用PDFパス']
+            assert not current().at[candidate_key, '出力対象']
+            radios.value = str(pdfs[2])
+            radios.on_change(SimpleNamespace(control=radios))
+            ok = next(control for control in walk(dialog.content)
+                      if isinstance(control, app.ft.Button) and control.content == 'OK')
+            with patch.object(page, 'run_task') as run_task:
+                ok.on_click(None)
+                run_task.assert_called_once()
+                callback, *args = run_task.call_args.args
+            await callback(*args)
+            assert not dialog.open and preview.can_navigate()
+            assert preview.index == candidate_key and preview.paths[candidate_key] == str(pdfs[2])
+            assert all(not preview.list.controls[i].content.controls[-2].content.value
+                       for i in (candidate_key, duplicate_key))
+            assert current().at[candidate_key, '採用PDFパス'] == str(pdfs[2])
+            assert current().at[candidate_key, '出力対象']
+            for _ in range(50):
+                if preview.image.visible and preview.label.value == pdfs[2].name:
+                    break
+                await asyncio.sleep(.02)
+            assert preview.image.visible and preview.label.value == pdfs[2].name
+            await preview.close_button.on_click(None)
+            assert any(getattr(control, 'value', None) == pdfs[2].name for control in walk(table.rows[candidate_key]))
             scope['reset_extract_view']()
             assert not table.rows and len(table.columns) == 1
             assert table.min_width == 240 and scope['table_area'].expand
             assert not scope['bom_preview'].panel.visible
             assert preview.source is None and not preview.list.controls
-            print('PASS: BOM columns and toolbar, PDF preview row navigation and Enter, Esc, selection persistence, reset')
+            print('PASS: BOM columns, candidate selection in PDF preview, navigation, Enter, Esc, selection persistence and reset')
         finally:
             sys.setprofile(profile)
             session.close()

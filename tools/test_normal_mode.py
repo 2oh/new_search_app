@@ -130,7 +130,8 @@ async def run(root):
                 assert scope['output_folder_field'].label == 'PDF出力先フォルダ'
                 assert normal.publish_button.content == 'フォルダを選択'
                 assert scope['reference_actions'].controls[0] is scope['data_settings_button']
-                assert scope['reference_actions'].controls[1].controls == [normal.sync_button, scope['exit_button']]
+                assert scope['reference_actions'].controls[1].controls == [scope['data_sync_control'], scope['exit_button']]
+                assert scope['data_sync_control'].content is normal.sync_button
                 assert normal.search_button.height is None and scope['composite_mode'].search_button.height is None
                 mode_form = scope['mode_form']
                 assert mode_form.controls[0].controls[1].height == 48
@@ -397,7 +398,8 @@ async def run(root):
                 assert normal.preview_hint_strip.content.controls[1] is normal.preview_hint
                 assert normal.toolbar_actions.controls == [normal.result_actions, normal.stock_actions]
                 assert all(c.style == scope['BUTTON_STYLE_SECONDARY'] for c in normal.stock_actions.controls[:3])
-                assert scope['preview_focus_overlay'].visible and scope['mode_row'].disabled
+                assert scope['header_gestures'].on_tap and scope['mode_form'].disabled
+                assert not scope['exit_button'].disabled and not scope['reference_actions'].disabled
                 assert normal.preview_index == 0 and normal.preview_panel.width >= 350
                 old_panel = max(350, page.width * .40)
                 panel_limit = max(350, page.width - 263 - 440)
@@ -475,7 +477,7 @@ async def run(root):
                 assert normal.stock_actions.visible and not normal.result_actions.visible
                 assert not normal.preview_target.visible and not normal.preview_focused
                 assert not normal.preview_close_button.visible
-                assert not scope['preview_focus_overlay'].visible and not scope['mode_row'].disabled
+                assert scope['header_gestures'].on_tap and not scope['mode_form'].disabled
                 normal.tabs.selected_index = 0
                 normal.query.value = 'F123'
                 await normal.search()

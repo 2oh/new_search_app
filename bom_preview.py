@@ -12,7 +12,7 @@ from preview_layout import BUTTON_GAP, HINT_HEIGHT, PreviewDivider
 ROW_HEIGHT = 58
 HEADING_HEIGHT = 56
 PDF_TITLE_WIDTH = 50
-HEADINGS = ('項番', '品名', '材料', '品番/PG名', '抽出対象')
+HEADINGS = ('項番', '品名', '材料', '品番/PG名', '抽出対象', '複数候補')
 PDF_COLUMN = len(HEADINGS)
 
 
@@ -33,10 +33,12 @@ class BomTableArea(ft.Container):
 
 
 class BomPreview:
-    def __init__(self, page, *, busy, make_preview, split_path, set_output_target):
+    def __init__(self, page, *, busy, make_preview, split_path, set_output_target, candidate_button):
         self.page, self.busy = page, busy
         self.make_preview, self.split_path = make_preview, split_path
         self.set_output_target = set_output_target
+        self.candidate_button = candidate_button
+        self.candidate_dialog_open = False
         self.on_visibility = None
         self.index = None
         self.paths = []
@@ -68,13 +70,14 @@ class BomPreview:
         pdf_heading = ft.Row([heading_text('出力PDF', PDF_TITLE_WIDTH), self.close_button],
             spacing=BUTTON_GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         self.heading = ft.Container(
-            self.columns([*[heading_text(name) for name in HEADINGS], pdf_heading, heading_text('出力対象')]),
+            self.columns([*[heading_text(name) for name in HEADINGS], pdf_heading,
+                          heading_text('重複'), heading_text('出力対象')]),
             padding=6, height=HEADING_HEIGHT, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST)
         # The hint can extend into the space above the preview on narrow screens.
         hint_position = ft.Container(self.hint, left=PDF_TITLE_WIDTH + BUTTON_GAP, width=360,
             height=HINT_HEIGHT, alignment=ft.Alignment.CENTER_LEFT)
         hint = ft.Stack([hint_position], height=HINT_HEIGHT, clip_behavior=ft.ClipBehavior.NONE)
-        self.hint_strip = ft.Container(self.columns([*[ft.Container() for _ in HEADINGS], hint, ft.Container()]),
+        self.hint_strip = ft.Container(self.columns([*[ft.Container() for _ in HEADINGS], hint, None, None]),
             height=HINT_HEIGHT, padding=ft.Padding.symmetric(horizontal=6))
         self.list = ft.ListView(expand=True, padding=0, spacing=0, item_extent=ROW_HEIGHT,
             build_controls_on_demand=True, on_scroll=self.track_scroll)
@@ -90,15 +93,18 @@ class BomPreview:
 
     @staticmethod
     def columns(controls):
-        widths = ((36, None), (None, 2), (88, None), (73, None), (54, None), (None, 5), (56, None))
+        widths = ((36, None), (None, 2), (88, None), (73, None), (54, None), (72, None),
+                  (None, 5), (60, None), (56, None))
         return ft.Row([ft.Container(control, width=width, expand=expand,
-            alignment=ft.Alignment.CENTER if index == PDF_COLUMN + 1 else None)
+            alignment=ft.Alignment.CENTER if index > PDF_COLUMN else None)
             for index, (control, (width, expand)) in enumerate(zip(controls, widths))], spacing=8)
 
     def bind_keyboard(self):
         previous = self.page.on_keyboard_event
 
         async def route(event):
+            if self.candidate_dialog_open:
+                return
             if not self.can_navigate():
                 if previous:
                     result = previous(event)
@@ -123,7 +129,7 @@ class BomPreview:
         await self.select((self.index if self.index is not None else 0) + delta, scroll=True)
 
     def can_navigate(self):
-        return self.panel.visible and not self.busy()
+        return self.panel.visible and not self.busy() and not self.candidate_dialog_open
 
     async def focus(self):
         if self.can_navigate():
@@ -156,7 +162,7 @@ class BomPreview:
         self.offset, self.viewport = event.pixels, event.viewport_dimension
 
     async def toggle(self, df):
-        if self.busy() or df.empty:
+        if self.busy() or self.candidate_dialog_open or df.empty:
             return
         if self.panel.visible:
             self.close()
@@ -169,6 +175,18 @@ class BomPreview:
         self.set_visible(True)
         first = next((index for index, path in enumerate(self.paths) if path), 0)
         await self.select(first, scroll=True)
+        await self.focus()
+
+    async def refresh_candidate(self, df, row_key):
+        self.candidate_dialog_open = False
+        if not self.panel.visible:
+            return
+        self.prepare_rows(df)
+        self.list.controls = list(self.rows)
+        self.resize()
+        self.index = None
+        index = next(i for i, (key, _) in enumerate(self.checkboxes) if key == row_key)
+        await self.select(index, scroll=True)
         await self.focus()
 
     def invalidate_rows(self):
@@ -186,10 +204,10 @@ class BomPreview:
             return ft.Text(value, size=14, max_lines=max_lines, no_wrap=max_lines == 1, color=color,
                 overflow=ft.TextOverflow.ELLIPSIS, tooltip=value or None)
 
-        columns = ['出力可否', '採用PDFパス', '品番', 'PG名', '候補状態', '出力対象', '品名', '材料']
+        columns = ['出力可否', '採用PDFパス', '品番', 'PG名', '候補状態', '出力対象', '品名', '材料', '採用PDF重複']
         entries = df.reindex(columns=columns, fill_value='').itertuples(name=None)
         for index, entry in enumerate(entries):
-            row_key, eligibility, path, number, pg, result, selected, name, material = entry
+            row_key, eligibility, path, number, pg, result, selected, name, material, duplicate = entry
             eligibility = text_value(eligibility)
             path = text_value(path) if eligibility != '不可' else ''
             self.paths.append(path)
@@ -214,9 +232,11 @@ class BomPreview:
             self.checkboxes.append((row_key, checkbox))
             status = '対象' if eligibility == '可' else eligibility
             status_color = {'可': ft.Colors.GREEN_700, '不可': ft.Colors.RED_700}.get(eligibility)
+            candidate = self.candidate_button(row_key, result) if eligibility != '不可' else None
             rows.append(ft.Container(self.columns([lines(str(index + 1)),
                 lines(text_value(name)), lines(text_value(material)), lines(identity),
-                lines(status, color=status_color), pdf, checkbox]),
+                lines(status, color=status_color), candidate, pdf,
+                lines(text_value(duplicate) if path else '', max_lines=1), checkbox]),
                 padding=6, height=ROW_HEIGHT, on_click=click,
                 border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT))))
         self.rows = rows

@@ -8116,6 +8116,79 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 
 
 
+【v1.4.26 プレビュー中の終了操作と構成部品表の候補選択】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.26
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py
+
+分離サンプルで、PDFファイル名、複合、構成部品表の各モードを確認する。
+・PDFプレビュー表示中に「終了」を押し、アプリが閉じることを確認する。次のモードの確認ではアプリを起動し直す。
+・検索モードの変更、「設定」、「最新データ取得」はプレビュー中もロックされる。
+・画面上部の余白をクリックした後も矢印キーで行を移動でき、Escでプレビューを閉じられる。
+・構成部品表の通常一覧で、ウィンドウを広げても出力PDF欄だけが広がらず、品名と材料にも幅が配分されることを確認する。
+・構成部品表のプレビュー中に、複数候補のある行の「選択」を押す。別のPDFを採用して「OK」を押し、プレビューと通常一覧の両方に反映されることを確認する。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログや、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "fix: allow exit and candidate selection during PDF preview"
+git push -u origin codex/ui-v1.4.26
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.26
+git push origin main
+git tag --list v1.4.26
+git ls-remote --tags origin refs/tags/v1.4.26
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.26 -m "Release v1.4.26"
+git push origin v1.4.26
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1426-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.26).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.26を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.26).exe
+・RELEASE_NOTES.txt
+
+旧EXEを保管してから配置する。既存の設定、ストック、配信データ、バッチを引き続き使う。
+
+
+
+
+
 
 3. **Fletを更新**
 

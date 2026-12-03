@@ -355,7 +355,8 @@ async def exercise(scope, destination):
     assert composite.preview_panel.visible and composite.image.visible
     assert composite.preview_button.content == 'PDFプレビューを閉じる'
     assert 'Esc 閉じる' in composite.preview_hint.value
-    assert scope['mode_row'].disabled and scope['folder_settings_row'].disabled
+    assert scope['mode_form'].disabled and scope['folder_settings_row'].disabled
+    assert not scope['exit_button'].disabled and not scope['reference_actions'].disabled
     assert composite.filters.disabled and composite.tab_bar.disabled and not composite.list.disabled
     assert all(action.disabled for action in composite.list_actions)
     assert all(action.visible for action in composite.list_actions[:3]) and composite.add_button.visible
@@ -370,10 +371,10 @@ async def exercise(scope, destination):
         + pdf_heading.controls[0].width + pdf_heading.spacing)
     assert not composite.preview_button.disabled and not composite.candidates.disabled
     assert await scope['input_focus'].restore_preferred_focus()
-    overlay = scope['preview_focus_overlay']
-    assert overlay.visible
+    header = scope['header_gestures']
+    assert header.on_tap
     composite.key_target.focus.reset_mock()
-    await overlay.on_tap(None)
+    await header.on_tap(None)
     composite.key_target.focus.assert_awaited_once()
     assert composite.preview_panel.width > min(660, max(370, (scope['page'].width or 1400) * .35))
     divider = composite.preview_divider
@@ -393,10 +394,9 @@ async def exercise(scope, destination):
     await composite.search()
     assert not composite.preview_panel.visible and composite.active_key is None
     assert not composite.preview_divider.control.visible
-    assert not scope['mode_row'].disabled and not composite.filters.disabled and not composite.list.disabled
-    assert not overlay.visible
+    assert not scope['mode_form'].disabled and not composite.filters.disabled and not composite.list.disabled
     composite.key_target.focus.reset_mock()
-    await overlay.on_tap(None)
+    await header.on_tap(None)
     composite.key_target.focus.assert_not_awaited()
     assert composite.preview_button.content == 'PDFプレビューを表示'
     await composite.show_candidates(group)
