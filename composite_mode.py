@@ -405,7 +405,7 @@ class CompositeMode(CompositeRows):
 
     def replace_results(self, groups):
         self.results, self.selection = groups, set()
-        self.active_key = None
+        self.set_active_row(None)
         self.expanded_keys.clear()
         self.stock_view = False
         self.set_active_tab(0)
@@ -606,8 +606,7 @@ class CompositeMode(CompositeRows):
         self.preview_button.content = SHOW_PDF_PREVIEW
         self.preview_hint.visible = False
         self.clear_preview()
-        self.active_key = None
-        self.highlight_active()
+        self.set_active_row(None)
 
     def toggle_preview(self, event=None):
         if self.normal.busy():
@@ -643,7 +642,7 @@ class CompositeMode(CompositeRows):
         was_open = self.preview_panel.visible
         self.clear_preview()
         self.preview_group = group
-        self.active_key = group['key']
+        self.set_active_row(group['key'])
         self.set_preview_visibility(True)
         self.preview_button.content = HIDE_PDF_PREVIEW
         self.preview_hint.visible = True
@@ -653,7 +652,6 @@ class CompositeMode(CompositeRows):
         self.preview_label.visible = not paths
         if not was_open:
             self.resize_rows()
-        self.highlight_active()
         self.set_candidate_navigation(False)
         if paths:
             await self.select_candidate(0)
@@ -663,7 +661,7 @@ class CompositeMode(CompositeRows):
     def set_candidate_navigation(self, active):
         self.navigating_candidates = active
         multiple = self.preview_group and len(self.preview_group['pdfs']) > 1
-        movement = ('↑↓ PDF候補 ｜ ← 部品へ' if active else
+        movement = ('←→ PDF候補 ｜ （1）で← 部品へ' if active else
                     '↑↓ 部品 ｜ → PDF候補へ' if multiple else '↑↓ 部品')
         self.preview_hint.value = movement + ' ｜ Enter チェックを切り替え ｜ Esc 閉じる'
         self.highlight_candidate()

@@ -441,15 +441,20 @@ async def exercise(scope, destination):
     original_stock = deepcopy(normal.items)
     assert composite.candidate_index == 0 and not composite.navigating_candidates
     await composite.navigate_key(SimpleNamespace(key='Arrow Right'))
-    assert composite.navigating_candidates
-    await composite.navigate_key(SimpleNamespace(key='ArrowDown'))
+    assert composite.navigating_candidates and composite.candidate_index == 0
+    assert '←→ PDF候補' in composite.preview_hint.value
+    await composite.navigate_key(SimpleNamespace(key='ArrowRight'))
     assert composite.active_key == group['key'] and composite.candidate_index == 1
     assert not composite.preview_label.visible
     selected_card = next(c for c in composite.candidates.controls if c.data == 1)
     assert selected_card.content.controls[0].content.value == '（2） ' + Path(group['pdfs'][1]).name
     assert abs(selected_card.left + selected_card.width / 2 - (composite.preview_panel.width - 16) / 2) < 0.01
     assert composite.candidates.controls[0].left < 0
-    await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
+    await composite.navigate_key(SimpleNamespace(key='ArrowRight'))
+    assert composite.candidate_index == 1
+    await composite.navigate_key(SimpleNamespace(key='ArrowLeft'))
+    assert composite.navigating_candidates and composite.candidate_index == 0
+    await composite.navigate_key(SimpleNamespace(key='ArrowDown'))
     assert composite.candidate_index == 1
     await composite.navigate_key(SimpleNamespace(key='ArrowUp'))
     assert composite.candidate_index == 0
@@ -545,7 +550,7 @@ async def exercise(scope, destination):
     assert len(composite.selection) == 1500
     # Row movement changes the preview target, never the output selection.
     composite.set_preview_visibility(False)
-    composite.active_key = None
+    composite.set_active_row(None)
     await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
     assert composite.active_key is None
     composite.scroll_offset = composite.list.controls[0].height + 1
@@ -554,8 +559,17 @@ async def exercise(scope, destination):
     composite.set_preview_visibility(True)
     await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
     assert composite.active_key == '0' and len(composite.selection)==1500
-    await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
+    assert composite.row_cache['0']['row'].bgcolor == ft.Colors.SURFACE_CONTAINER_HIGHEST
+
+    class RowLookupsOnly(dict):
+        def items(self):
+            raise AssertionError('Moving the preview scanned every cached row')
+
+    with patch.object(composite, 'row_cache', RowLookupsOnly(composite.row_cache)):
+        await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
     assert composite.active_key == '1'
+    assert composite.row_cache['0']['row'].bgcolor is None
+    assert composite.row_cache['1']['row'].bgcolor == ft.Colors.SURFACE_CONTAINER_HIGHEST
     await composite.navigate_key(SimpleNamespace(key='a'))
     assert composite.active_key == '1'
     composite.view.visible = False
@@ -690,6 +704,13 @@ async def serialized_row_lifecycle(destination):
         mode.render()
         session.page.add(mode.view)
         pack(session.get_page_patch())
+        mode.set_active_row('0')
+        cached = mode.row_cache['0']['row']
+        mode.expand_row('0')
+        assert mode.row_cache['0']['row'] is not cached
+        assert mode.row_cache['0']['row'].bgcolor == ft.Colors.SURFACE_CONTAINER_HIGHEST
+        mode.set_active_row(None)
+        assert mode.row_cache['0']['row'].bgcolor is None
         for index in range(20):
             # Expansion and stock badges rebuild rows but retain their logical keys.
             mode.items = [dict(mode.results[0])] if index % 2 else []

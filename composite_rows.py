@@ -133,7 +133,6 @@ class CompositeRows:
             self.list.controls = rows
         self.sync_selection()
         self.resize_rows()
-        self.highlight_active()
 
     def make_row(self, group, stacked, number):
         key = group['key']
@@ -188,6 +187,7 @@ class CompositeRows:
             # Rebuilt keyed controls are reconciled as frozen by Flet 1.0.1.
             # Rows use object identity; scrolling already uses pixel offsets.
             padding=ft.Padding(left=6, top=0, right=6, bottom=6),
+            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST if key == self.active_key else None,
             border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)))
         return dict(row=row, core=core, number=number_label, check=checkbox, assy=assy,
             base_height=max(72,pdf_height+18), assy_height=assy_height+7)
@@ -338,16 +338,21 @@ class CompositeRows:
             # Keep the same heights on toggle so scroll position remains stable.
             cached['row'].height = max(cached['base_height'],cached['assy_height'])
 
-    def highlight_active(self):
-        for key,cached in self.row_cache.items():
-            cached['row'].bgcolor = ft.Colors.SURFACE_CONTAINER_HIGHEST if key==self.active_key else None
+    def set_active_row(self, key):
+        if key == self.active_key:
+            return
+        previous = self.row_cache.get(self.active_key)
+        if previous is not None:
+            previous['row'].bgcolor = None
+        self.active_key = key
+        current = self.row_cache.get(key)
+        if current is not None:
+            current['row'].bgcolor = ft.Colors.SURFACE_CONTAINER_HIGHEST
 
     async def activate_row(self, key, scroll=False):
         if self.normal.busy() or not self.preview_panel.visible:
             return
-        self.active_key = key
-        self.highlight_active()
-        self.page.update()
+        self.set_active_row(key)
         # Arrow events already originate in this listener. Refocusing on every
         # repeat adds an unnecessary native round trip to keyboard navigation.
         if not scroll:
@@ -377,24 +382,26 @@ class CompositeRows:
             if cached:
                 await self.set_row_checked(self.active_key, not cached['check'].value)
             return
+        direction = {'ArrowDown': 1, 'ArrowUp': -1}.get(arrow)
+        if self.navigating_candidates:
+            if arrow == 'ArrowLeft' and self.candidate_index == 0:
+                self.set_candidate_navigation(False)
+                self.page.update()
+            else:
+                step = {'ArrowRight': 1, 'ArrowLeft': -1}.get(arrow, direction)
+                if step is not None:
+                    last = len(self.preview_group['pdfs']) - 1
+                    index = max(0, min(last, self.candidate_index + step))
+                    if index != self.candidate_index:
+                        await self.select_candidate(index)
+            return
         if arrow == 'ArrowRight':
             group = self.preview_group
             if group and group['key'] == self.active_key and len(group['pdfs']) > 1:
                 self.set_candidate_navigation(True)
                 self.page.update()
             return
-        if arrow == 'ArrowLeft':
-            if self.navigating_candidates:
-                self.set_candidate_navigation(False)
-                self.page.update()
-            return
-        direction = {'ArrowDown': 1, 'ArrowUp': -1}.get(arrow)
         if direction is None:
-            return
-        if self.navigating_candidates:
-            last = len(self.preview_group['pdfs']) - 1
-            index = max(0, min(last, self.candidate_index + direction))
-            await self.select_candidate(index)
             return
         keys = [g['key'] for g in self.groups()]
         if not keys:
