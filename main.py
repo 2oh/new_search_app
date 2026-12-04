@@ -19,7 +19,7 @@ from app_theme import apply_theme
 from normal_mode import NormalMode
 from composite_mode import CompositeMode
 from bom_preview import BomPreview, BomTableArea, HEADING_HEIGHT as BOM_HEADING_HEIGHT, pdf_status_color
-from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING
 from part_rules import eligible as part_eligible, is_zero_quantity, rename_material
 from pdf_catalog import snapshot_paths
 from datetime import datetime
@@ -29,8 +29,8 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.26"
-PDF_PREVIEW_DPI = 240
+APP_VERSION = "v1.4.27"
+PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
 OUTPUT_FILENAME_LABEL = APP_VERSION
@@ -1051,7 +1051,7 @@ def main(page: ft.Page):
         rows=[],
         column_spacing=12,
         horizontal_margin=8,
-        data_row_height=72,
+        data_row_height=RESULT_ROW_HEIGHT,
         heading_row_height=BOM_HEADING_HEIGHT,
         fixed_top_rows=1,
         fixed_left_columns=0,

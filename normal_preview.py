@@ -6,10 +6,9 @@ from pathlib import Path
 import flet as ft
 from normal_search import path_key
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
-from preview_layout import BUTTON_GAP, HINT_HEIGHT
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT as ROW_HEIGHT
 
 
-ROW_HEIGHT = 52
 HEADING_HEIGHT = 48
 HEADING_PADDING = 6
 FILE_NAME_TITLE_WIDTH = 60

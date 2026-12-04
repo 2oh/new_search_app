@@ -115,6 +115,9 @@ async def run(root):
             preview.list.scroll_to = AsyncMock()
             await preview.button.on_click(None)
             assert preview.panel.visible and not scope['table_area'].visible
+            assert app.PDF_PREVIEW_DPI == 180
+            assert preview.list.item_extent == table.data_row_height
+            assert all(row.height == table.data_row_height for row in preview.list.controls)
             assert scope['table_area'].is_isolated()
             assert scope['header_gestures'].on_tap and all(c.visible for c in scope['bom_actions'])
             assert scope['mode_form'].disabled and scope['data_settings_button'].disabled

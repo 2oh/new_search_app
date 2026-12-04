@@ -288,6 +288,14 @@ class FolderMatches:
     def count(self, selected):
         return sum(len(records) for records in self.groups(selected))
 
+    def valid_selection(self, selected):
+        if not selected:
+            return set()
+        available = {folder[:depth] for folder in self.by_folder for depth in range(1, len(folder) + 1)}
+        if () in self.by_folder:
+            available.add(())
+        return available.intersection(selected)
+
     def results(self, selected, limit):
         groups = list(self.groups(selected))
         count = sum(len(records) for records in groups)

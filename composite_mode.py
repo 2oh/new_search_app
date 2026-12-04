@@ -25,7 +25,8 @@ from stock_delete_dialog import confirm_stock_removal
 SHOW_PDF_PREVIEW = 'PDFプレビューを表示'
 HIDE_PDF_PREVIEW = 'PDFプレビューを閉じる'
 PDF_CANDIDATE_HEIGHT = 44
-SHEET_RESULT_LIMIT = 500
+PART_RESULT_LIMIT = 200
+SHEET_RESULT_LIMIT = 100
 
 
 class CompositeMode(CompositeRows):
@@ -369,7 +370,7 @@ class CompositeMode(CompositeRows):
                 self.message(f'検索結果：{len(rows)}シート')
                 return
             def run(report):
-                groups = model.search(**conditions, progress=report, max_results=300)
+                groups = model.search(**conditions, progress=report, max_results=PART_RESULT_LIMIT)
                 report(('PDF索引を読み込んでいます…', None))
                 warning = ''
                 try:

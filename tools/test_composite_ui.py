@@ -157,15 +157,15 @@ async def exercise(scope, destination):
     (sample / '123 extra.pdf').touch()
     bulk = pdfs / 'タイプB'
     bulk.mkdir()
-    for index in range(498):
+    for index in range(198):
         (bulk / f'extra123-{index}.pdf').touch()
     pdf_catalog.ingest(pdfs, normal.index_database)
     await normal.search()
-    assert '500件を超えました' in normal.message.value
-    assert not normal.results and not normal.result_table.rows and normal.match_count == 501
+    assert '200件を超えました' in normal.message.value
+    assert not normal.results and not normal.result_table.rows and normal.match_count == 201
     filter_panel = normal.folder_filter
     count, listing = filter_panel.count_label, filter_panel.listing
-    assert filter_panel.is_open and filter_panel.apply_button.disabled and '501件' in count.value
+    assert filter_panel.is_open and filter_panel.apply_button.disabled and '201件' in count.value
     assert filter_panel.dialog.modal and filter_panel.listing.height > 200
     assert [row.controls[3].value for row in listing.controls] == ['（検索先直下）', 'タイプA', 'タイプB']
     listing.controls[1].controls[1].on_click(None)
@@ -175,6 +175,7 @@ async def exercise(scope, destination):
     assert not filter_panel.apply_button.disabled and count.value == '対象 1件'
     filter_panel.apply()
     assert not filter_panel.is_open and len(normal.results) == 1 and len(normal.result_table.rows) == 1
+    assert normal.folder_button.style is normal.folder_active_style
     normal.select_all()
     hidden = set(normal.selection)
     normal.apply_folder_filter({()})
@@ -186,11 +187,11 @@ async def exercise(scope, destination):
     normal.invert_results()
     assert normal.selection == hidden
     normal.apply_folder_filter({(), ('タイプB',)})
-    assert len(normal.results) == 500
+    assert len(normal.results) == 200
     normal.query.value = ''
     normal.exclude.value = 'second'
     await normal.choose_folders()
-    assert filter_panel.is_open and len(normal.results) == 500
+    assert filter_panel.is_open and len(normal.results) == 200
     filter_panel.reset()
     assert filter_panel.apply_button.disabled
     filter_panel.select((), True)
@@ -202,6 +203,19 @@ async def exercise(scope, destination):
     normal.query.value = 'second'
     normal.query.on_change(None)
     assert not filter_panel.is_open and len(normal.results) == 1
+    normal.apply_folder_filter({('タイプA', '試作')})
+    normal.exclude.value = ''
+    await normal.search()
+    assert [Path(result['path']).name for result in normal.results] == ['123 second.pdf']
+    assert normal.folder_selection == set() and normal.folder_button.style is None
+    assert normal.folder_button.content == 'フォルダで絞り込み'
+    assert '該当しないフォルダ条件を解除' in normal.message.value
+    normal.query.value = ''
+    normal.exclude.value = 'extra'
+    normal.folder_selection = {('タイプA', '試作')}
+    await normal.search()
+    assert not normal.folder_selection and not normal.results
+    assert 'フォルダを選択してください' in normal.message.value
     for path in (*bulk.glob('*.pdf'), *sample.glob('*.pdf')):
         path.unlink()
     pdf_catalog.ingest(pdfs, normal.index_database)
@@ -209,15 +223,26 @@ async def exercise(scope, destination):
     baseline_rows = model.rows
     await composite.select_all()
     matching = next(row for row in baseline_rows if row['key'] == group['key'] and row['eligible'])
-    model.rows = [dict(matching, key=str(index)) for index in range(301)]
+    model.rows = [dict(matching, key=str(index)) for index in range(201)]
     with patch.object(composite_catalog, 'attach_pdfs') as attach:
         await composite.search()
         attach.assert_not_called()
-    assert '300部品を超えました' in normal.message.value
+    assert '200部品を超えました' in normal.message.value
     assert not composite.results and not composite.selection and not composite.list.controls
-    model.rows = [*model.rows[:300], matching | {'key': '0', 'row_number': matching['row_number'] + 1}]
-    groups = model.search(contains='SS400', ids='0001', max_results=300)
-    assert len(groups) == 300 and len(next(g for g in groups if g['key'] == '0')['occurrences']) == 2
+    model.rows = [*model.rows[:200], matching | {'key': '0', 'row_number': matching['row_number'] + 1}]
+    groups = model.search(contains='SS400', ids='0001', max_results=200)
+    assert len(groups) == 200 and len(next(g for g in groups if g['key'] == '0')['occurrences']) == 2
+    composite.tabs.selected_index = 2
+    composite.on_tab_change()
+    model.rows = [dict(matching, sheet_id=index, sheet=f'架台{index}') for index in range(101)]
+    await composite.search()
+    assert '100シートを超えました' in normal.message.value
+    assert not composite.sheet_stock.results
+    model.rows.pop()
+    await composite.search()
+    assert len(composite.sheet_stock.results) == 100
+    composite.tabs.selected_index = 0
+    composite.on_tab_change()
     model.rows = baseline_rows
     await composite.search()
     await composite.select_all()

@@ -6,10 +6,9 @@ from pathlib import Path
 import flet as ft
 import pandas as pd
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
-from preview_layout import BUTTON_GAP, HINT_HEIGHT, PreviewDivider
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT as ROW_HEIGHT, PreviewDivider
 
 
-ROW_HEIGHT = 58
 HEADING_HEIGHT = 56
 PDF_TITLE_WIDTH = 50
 HEADINGS = ('項番', '品名', '材料', '品番/PG名', '抽出対象', '複数候補')

@@ -392,6 +392,8 @@ async def run(root):
                 assert not normal.result_actions.visible
                 assert normal.folder_button.visible and normal.folder_button.disabled
                 assert normal.preview_close_button.visible
+                assert normal.preview_list.item_extent == normal.stack_table.data_row_height
+                assert all(row.height == normal.stack_table.data_row_height for row in normal.preview_rows)
                 assert normal.preview_heading.controls[2].content.controls[1] is normal.preview_close_button
                 assert normal.preview_heading.controls[2].content.spacing == 14
                 assert normal.preview_hint.visible
@@ -453,13 +455,13 @@ async def run(root):
                 normal.set_preview_layout()
                 await normal.preview_loop()
                 assert normal.image.visible and Path(normal.image.src).is_file()
-                normal.preview_viewport = 52
+                normal.preview_viewport = normal.preview_list.item_extent
                 normal.preview_focused = False
                 normal.preview_target.focus.reset_mock()
                 await page.on_keyboard_event(SimpleNamespace(key='Arrow Down'))
                 normal.preview_target.focus.assert_awaited_once()
                 assert normal.preview_index == 1 and normal.preview_rows[0].bgcolor is None
-                normal.preview_list.scroll_to.assert_awaited_once_with(offset=52)
+                normal.preview_list.scroll_to.assert_awaited_once_with(offset=normal.preview_list.item_extent)
                 normal.preview_focused = True
                 with patch.object(normal.key_repeat, 'move', new_callable=AsyncMock) as repeated:
                     holding = iter([True, True, False])

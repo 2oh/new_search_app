@@ -12,11 +12,11 @@ from update_age import format_updated
 from normal_search import StackStore, add_to_stack, file_info, parse_search_query, path_key, search_files
 from stock_delete_dialog import confirm_stock_removal
 from normal_preview import HEADING_HEIGHT, FILE_NAME_TITLE_WIDTH, NormalPreview
-from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING, PreviewDivider
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING, PreviewDivider
 from pdf_folder_filter import FolderFilter
 
 
-PDF_RESULT_LIMIT = 500
+PDF_RESULT_LIMIT = 200
 
 
 class NormalMode(NormalPreview):
@@ -87,6 +87,9 @@ class NormalMode(NormalPreview):
         self.folder_filter = FolderFilter(page, PDF_RESULT_LIMIT)
         self.folder_button = ft.OutlinedButton('フォルダで絞り込み', icon=ft.Icons.ARROW_DROP_DOWN,
                                                on_click=self.choose_folders)
+        self.folder_active_style = ft.ButtonStyle(
+            bgcolor={ft.ControlState.DEFAULT: ft.Colors.AMBER_400, ft.ControlState.HOVERED: ft.Colors.AMBER_300},
+            color=ft.Colors.BLACK, padding=ft.Padding.symmetric(horizontal=8, vertical=4))
         self.query.on_change = self.exclude.on_change = self.on_search_text_change
         self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude]),
                                           ft.Row([self.folder_button])], expand=True, spacing=6)
@@ -238,7 +241,7 @@ class NormalMode(NormalPreview):
     @staticmethod
     def new_table():
         return dt2.DataTable2(columns=[ft.DataColumn(ft.Text('PDF'))], rows=[],
-                              fixed_top_rows=1, data_row_height=72, heading_row_height=HEADING_HEIGHT,
+                              fixed_top_rows=1, data_row_height=RESULT_ROW_HEIGHT, heading_row_height=HEADING_HEIGHT,
                               heading_row_color=ft.Colors.SURFACE_CONTAINER_HIGHEST,
                               column_spacing=8, horizontal_margin=8, min_width=620,
                               visible_horizontal_scroll_bar=True, visible_vertical_scroll_bar=True)
@@ -438,13 +441,20 @@ class NormalMode(NormalPreview):
         self.page.update()
 
     def apply_folder_filter(self, selected):
-        self.folder_selection = set(selected)
-        self.filtered_count, self.results = self.folder_matches.results(selected, PDF_RESULT_LIMIT)
+        selected = set(selected)
+        self.folder_selection = self.folder_matches.valid_selection(selected)
+        needs_folder = not self.loaded_terms[0] and not self.folder_selection
+        if needs_folder:
+            self.filtered_count, self.results = 0, []
+        else:
+            self.filtered_count, self.results = self.folder_matches.results(self.folder_selection, PDF_RESULT_LIMIT)
         self.tabs.selected_index = 0
         self.update_tab_actions()
         self.metadata.update({path_key(item['path']): item for item in self.results})
         self.render(results_only=True)
-        self.message.value = self.folder_result_message()
+        self.message.value = ('フォルダを選択してください。' if needs_folder else self.folder_result_message())
+        if selected - self.folder_selection:
+            self.message.value += '（該当しないフォルダ条件を解除しました）'
         self.page.update()
 
     @staticmethod
@@ -477,6 +487,7 @@ class NormalMode(NormalPreview):
         self.folder_button.disabled = self.preview_panel.visible
         self.folder_button.content = (f'フォルダで絞り込み（{len(self.folder_selection)}）'
                                       if self.folder_selection else 'フォルダで絞り込み')
+        self.folder_button.style = self.folder_active_style if self.folder_selection else None
         self.folder_button.tooltip = '\n'.join(' / '.join(folder) or '（検索先直下）'
                                                for folder in sorted(self.folder_selection)) or None
         self.stack_count.value = f'ストック：{len(self.items)}件'
