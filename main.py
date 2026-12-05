@@ -20,7 +20,7 @@ from normal_mode import NormalMode
 from composite_mode import CompositeMode
 from bom_preview import BomPreview, BomTableArea, HEADING_HEIGHT as BOM_HEADING_HEIGHT, pdf_status_color
 from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING
-from part_rules import eligible as part_eligible, is_zero_quantity, rename_material
+from part_rules import eligible as part_eligible, fullwidth_part_name, is_zero_quantity, rename_material
 from pdf_catalog import snapshot_paths
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +29,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.29"
+APP_VERSION = "v1.4.30"
 PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -733,6 +733,8 @@ def extract_data_from_excel(file_path: str, sheet_name: str, detected_columns: d
     keep_cols = [c for c in ["品番", "PG名", "品名", "材料", "共通", "数量"] if c in sub_df.columns]
     sub_df = sub_df[keep_cols]
 
+    if "品名" in sub_df.columns:
+        sub_df = sub_df.assign(品名=sub_df["品名"].map(lambda value: fullwidth_part_name(str(value)), na_action="ignore"))
     if "材料" in sub_df.columns:
         sub_df = sub_df.assign(材料=sub_df["材料"].map(rename_material))
     return sub_df
@@ -1056,6 +1058,9 @@ def main(page: ft.Page):
         fixed_top_rows=1,
         fixed_left_columns=0,
         min_width=240,
+        # Keep the former name weight and move one fifth of material's weight to PDF.
+        sm_ratio=0.67 * 0.8 / 1.2,
+        lm_ratio=(1.2 + 0.67 * 0.2) / 1.2,
         visible_horizontal_scroll_bar=True,
         visible_vertical_scroll_bar=True,
         heading_row_color=ft.Colors.SURFACE_CONTAINER_HIGHEST,
@@ -1985,10 +1990,10 @@ def main(page: ft.Page):
         # DataTable2 uses explicit widths rather than measuring every cell.
         # Widths include cell padding; keep room for two-line values and badges.
         column_widths = {
-            "項番": 46, "品名": 230, "材料": 168, "品番PG名": 137,
+            "項番": 46, "品名": 230, "材料": 134, "品番PG名": 137,
             "数量": 64, "数量セル色": 48, "出力可否": 84,
             "検索用文字列": 117, "共通": 48, "候補確認": 88,
-            "採用PDFパス": OUTPUT_PDF_COLUMN_WIDTH + 12,
+            "採用PDFパス": OUTPUT_PDF_COLUMN_WIDTH + 46,
             "採用PDF重複": 48, "出力対象": 84,
         }
 
@@ -2002,7 +2007,7 @@ def main(page: ft.Page):
                 widths[c] = width
             table.min_width = sum(widths.values()) + 16
             flexible_columns = {
-                "品名": dt2.DataColumnSize.L,
+                "品名": dt2.DataColumnSize.M,
                 "材料": dt2.DataColumnSize.S,
                 "採用PDFパス": dt2.DataColumnSize.L,
             }

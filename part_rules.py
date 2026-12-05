@@ -2,13 +2,23 @@
 import json
 import re
 import string
+import unicodedata
 
 import pandas as pd
 
 DEFAULT_RULES = ({'match_type': 'startswith', 'value': '16'},)
 ASCII_ALNUM = string.ascii_letters + string.digits
 FULLWIDTH_ALNUM = str.maketrans(''.join(chr(ord(char) + 0xFEE0) for char in ASCII_ALNUM), ASCII_ALNUM)
+PART_NAME_WIDTH = {code: code + 0xFEE0 for code in range(0x21, 0x7F)}
+PART_NAME_WIDTH.update(str.maketrans(' ¢£¬¯¦¥₩', '　￠￡￢￣￤￥￦'))
+HALFWIDTH_KANA = re.compile(r'[\u3041-\u30FA]?[\uFF61-\uFF9F][\uFF61-\uFF9F\u3099\u309A]*')
 DOMEX = re.compile('DOMEX|ＤＯＭＥＸ', re.IGNORECASE)
+
+
+def fullwidth_part_name(name: str) -> str:
+    # Normalize kana in runs so that a letter and its voicing mark compose together.
+    kana = HALFWIDTH_KANA.sub(lambda match: unicodedata.normalize('NFKC', match[0]), name)
+    return kana.translate(PART_NAME_WIDTH)
 
 
 def rename_material(value):

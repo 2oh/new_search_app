@@ -108,7 +108,13 @@ async def run(root):
             columns_by_name = dict(zip(headings, table.columns))
             assert columns_by_name['品番/PG名'].fixed_width == 137
             assert columns_by_name['材料'].size.name == 'S'
-            assert columns_by_name['品名'].size.name == columns_by_name['出力PDF'].size.name == 'L'
+            assert columns_by_name['品名'].size.name == 'M'
+            assert columns_by_name['出力PDF'].size.name == 'L'
+            former_total = 1.2 + 0.67 + 1.2
+            updated_total = 1 + table.sm_ratio + table.lm_ratio
+            assert abs(1 / updated_total - 1.2 / former_total) < 1e-6
+            assert abs(table.sm_ratio / updated_total - 0.67 * 0.8 / former_total) < 1e-6
+            assert abs(table.lm_ratio / updated_total - (1.2 + 0.67 * 0.2) / former_total) < 1e-6
             export_group = scope['bom_actions'][-1]
             assert export_group.controls == [scope['pdf_action_state']['export_button'], scope['result_csv_checkbox']]
             preview.key_target.focus = AsyncMock()

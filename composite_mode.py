@@ -2,6 +2,7 @@
 import asyncio
 import sqlite3
 import tempfile
+from collections import defaultdict
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +28,13 @@ HIDE_PDF_PREVIEW = 'PDFプレビューを閉じる'
 PDF_CANDIDATE_HEIGHT = 44
 PART_RESULT_LIMIT = 200
 SHEET_RESULT_LIMIT = 100
+
+
+def folder_filter_labels(folders):
+    labels = defaultdict(set)
+    for folder in folders:
+        labels[catalog.display_bom_folder(folder)].add(folder)
+    return labels
 
 
 class CompositeMode(CompositeRows):
@@ -94,7 +102,8 @@ class CompositeMode(CompositeRows):
                                            wrap=True, alignment=ft.MainAxisAlignment.END))
         self.resize_filter_row(400)
         self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude])], spacing=6, expand=True)
-        self.preview_button = ft.OutlinedButton(SHOW_PDF_PREVIEW, on_click=self.toggle_preview, height=34)
+        self.preview_button = ft.OutlinedButton(SHOW_PDF_PREVIEW, on_click=self.toggle_preview, width=144, height=34,
+            style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=8), text_style=ft.TextStyle(size=13)))
         self.preview_hint = ft.Text('↑↓ 部品 ｜ Esc 閉じる', size=12, visible=False)
         result_label = normal.header('部品検索結果', 0, ft.Colors.PRIMARY)
         result_label.tight = True
@@ -117,7 +126,7 @@ class CompositeMode(CompositeRows):
         self.toolbar = ft.Row([self.toolbar_actions], height=TOOLBAR_HEIGHT, spacing=8)
         self.list = ft.ListView(expand=True, spacing=0, build_controls_on_demand=True)
         self.image = ft.Image(src='', fit=ft.BoxFit.CONTAIN, width=400, expand=True, visible=False)
-        self.preview_label = ft.Text('↑↓でプレビューする部品を移動できます', selectable=True)
+        self.preview_label = ft.Text('↑↓でプレビューする部品を移動できます', color=ft.Colors.PRIMARY, selectable=True)
         self.candidates = ft.Stack(height=PDF_CANDIDATE_HEIGHT, clip_behavior=ft.ClipBehavior.HARD_EDGE, visible=False)
         self.preview_panel = ft.Container(ft.Column([
             self.preview_label, self.candidates, self.image,
@@ -306,16 +315,17 @@ class CompositeMode(CompositeRows):
         self.conditions_button.style = self.conditions_active_style if count else None
         for key, labels in self.condition_controls.items():
             values = fields.get(key, set())
+            label_sources = folder_filter_labels(values) if key == 'folders' else {value: {value} for value in values}
 
-            def remove(event, field=key, choice_set=values, value=None):
-                choice_set.discard(value)
+            def remove(event, field=key, choice_set=values, sources=label_sources, value=None):
+                choice_set.difference_update(sources[value])
                 if not choice_set:
                     self.specification.selected.pop(field, None)
                 self.refresh_filter_labels()
                 self.page.update()
             labels.controls = [ft.Chip(label=ft.Text(value or '（直下）', size=13),
                 on_delete=lambda e, value=value, remove=remove: remove(e, value=value))
-                for value in specification_catalog.sort_options(key, values)]
+                for value in specification_catalog.sort_options(key, label_sources)]
             labels.visible = bool(values)
 
     async def choose(self, attribute, title):
@@ -332,7 +342,8 @@ class CompositeMode(CompositeRows):
                 if choices.assy_aliases != self.assy_aliases:
                     self.replace_assy_aliases(choices.assy_aliases)
                     self.render()
-            options = sorted(set(getattr(choices, attribute)) | getattr(self, attribute))
+            selected = getattr(self, attribute)
+            options = set(getattr(choices, attribute)) | selected
         except Exception as exc:
             failed = True
             self.message(f'構成部品表DBを読み込めません：{exc}')
@@ -342,10 +353,17 @@ class CompositeMode(CompositeRows):
             if not failed:
                 self.normal.message.value = previous_message
             self.page.update()
+        if attribute == 'folders':
+            folders_by_label = folder_filter_labels(options)
+            options = folders_by_label.keys()
+            selected = {catalog.display_bom_folder(folder) for folder in selected}
+
         def apply(values):
+            if attribute == 'folders':
+                values = {folder for value in values for folder in folders_by_label[value]}
             setattr(self, attribute, values)
             self.refresh_filter_labels()
-        choose_values(self.page, title, options, getattr(self, attribute), apply,
+        choose_values(self.page, title, sorted(options), selected, apply,
                       max_columns=5 if attribute == 'sheets' else 1)
 
     async def search(self, event=None):

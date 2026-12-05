@@ -74,7 +74,7 @@ class CompositeTests(unittest.TestCase):
             sheet = wb.active
             self.assertEqual(sheet.max_row, 3)
             self.assertEqual(sheet['A2'].data_type, 's')
-            self.assertEqual(sheet['A2'].value, '=test')
+            self.assertEqual(sheet['A2'].value, '＝ｔｅｓｔ')
             self.assertIsNone(sheet['A3'].value)
             self.assertEqual(sheet['E2'].value, '0001, 1002')
             self.assertEqual(sheet['D3'].hyperlink.target, paths[1].as_uri())
@@ -85,6 +85,56 @@ class CompositeTests(unittest.TestCase):
         self.assertEqual(previous, target.read_bytes())
         self.assertFalse(list(self.root.glob('.parts-*')))
         self.assertEqual(stock.add(items, groups)[0]['name'], groups[0]['name'])
+
+    def test_width_variants_share_representative_name_and_remain_searchable(self):
+        halfwidth = 'ｷﾞﾔ A-1'
+        fullwidth = 'ギヤ　Ａ－１'
+        names = {1: halfwidth, 3: halfwidth, 5: 'ガイド', 6: 'ガイド', 7: 'ガイド', 9: fullwidth}
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany('UPDATE parts SET name=?,search_text=? WHERE id=?',
+                           [(name, catalog.normalized(f'{name}\0SS400\0U123'), key) for key, name in names.items()])
+        original = self.database.read_bytes()
+        model = catalog.Catalog(self.database)
+        self.assertTrue(model.search(ids='0001', contains='SS400'))
+        for query in (halfwidth, fullwidth, 'ギヤ A-1'):
+            group, = model.search(contains=f'"{query}"')
+            self.assertEqual((group['name'], group['identifier'], group['material']), (fullwidth, 'U123', 'SS400'))
+            self.assertEqual({o['product_id'] for o in group['occurrences']}, {'0001', '1003'})
+            self.assertEqual({o['name'] for o in group['occurrences']}, {fullwidth})
+            self.assertTrue(model.search_sheets(contains=f'"{query}"'))
+            self.assertEqual(model.search(excludes=f'"{query}"', ids='0001', contains='SS400'), [])
+        guide, = model.search(contains='ガイド')
+        self.assertEqual(guide['name'], fullwidth)
+        self.assertEqual(self.database.read_bytes(), original)
+
+        items = stock.add([], [group])
+        items[0]['name'] = halfwidth
+        items[0]['occurrences'][0]['name'] = halfwidth
+        path = self.root/'old_stock.json'
+        stock.save(path, items)
+        original_stock = path.read_bytes()
+        loaded = stock.load(path)
+        self.assertEqual(loaded[0]['name'], fullwidth)
+        self.assertEqual(stock.add(loaded, [group]), loaded)
+        self.assertEqual(path.read_bytes(), original_stock)
+
+    def test_body_type_display_keeps_raw_catalog_paths_and_nested_filter(self):
+        folder = 'ﾋｯﾌﾟﾀﾞｳﾝ(ﾃｰﾙｽﾛｰﾌﾟ)'
+        nested = folder + r'\サブ'
+        path = nested + r'\0001_製品.xlsx'
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE workbooks SET folder=?,path=? WHERE id=1', (nested, path))
+        choices = catalog.load_filter_choices(self.database)
+        self.assertIn(nested, choices.folders)
+        self.assertEqual(catalog.display_bom_folder(nested), r'テールスロープ\サブ')
+        self.assertEqual(catalog.display_bom_folder('ヒップダウン（テールスロープ）'), 'テールスロープ')
+        self.assertEqual(catalog.display_bom_folder('ヒップダウン'), 'ヒップダウン')
+        model = catalog.Catalog(self.database)
+        group, = model.search(folders=[folder], contains='SS400')
+        self.assertEqual({o['folder'] for o in group['occurrences']}, {nested})
+        self.assertEqual({o['path'] for o in group['occurrences']}, {str((self.root/'books').resolve()/path)})
+        sheet, = model.search_sheets(folders=[folder])
+        self.assertEqual(sheet['path'], path)
 
     def test_material_grouping_formats_spaces_and_fullwidth_alnum(self):
         examples = (

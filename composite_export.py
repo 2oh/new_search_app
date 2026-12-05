@@ -6,6 +6,8 @@ import uuid
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
+from part_rules import fullwidth_part_name
+
 
 def export_parts(items, destination):
     selected = [item for item in items if item['selected']]
@@ -29,7 +31,7 @@ def export_parts(items, destination):
         for group in selected:
             ids = sorted({o['product_id'] for o in group['occurrences'] if o['product_id']})
             for offset, pdf in enumerate(group['pdfs'] or [None]):
-                values = [group['name'], group['identifier'], group['material'],
+                values = [fullwidth_part_name(group['name']), group['identifier'], group['material'],
                           Path(pdf).name if pdf else group['pdf_status'], ', '.join(ids)]
                 if offset:
                     values[0] = values[1] = values[2] = values[4] = ''

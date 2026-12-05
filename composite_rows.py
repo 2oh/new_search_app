@@ -5,6 +5,7 @@ from pathlib import Path
 import inspect
 import flet as ft
 from app_theme import assy_year_colors
+from composite_catalog import display_bom_folder
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
 from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_SPACING, PreviewDivider
 
@@ -187,7 +188,7 @@ class CompositeRows:
             # Rebuilt keyed controls are reconciled as frozen by Flet 1.0.1.
             # Rows use object identity; scrolling already uses pixel offsets.
             padding=ft.Padding(left=6, top=0, right=6, bottom=6),
-            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST if key == self.active_key else None,
+            bgcolor=ft.Colors.SECONDARY_CONTAINER if key == self.active_key else None,
             border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)))
         return dict(row=row, core=core, number=number_label, check=checkbox, assy=assy,
             base_height=max(72,pdf_height+18), assy_height=assy_height+7)
@@ -207,7 +208,7 @@ class CompositeRows:
                 path = Path(occurrence['path'])
                 folder = str(path.parent.relative_to(self.bom_root)) if self.bom_root and path.is_relative_to(self.bom_root) else ''
             body_type = folder.replace('\\', '/').split('/', 1)[0]
-            section = self.assy_aliases.get(original, original), body_type if body_type != '.' else ''
+            section = self.assy_aliases.get(original, original), display_bom_folder(body_type) if body_type != '.' else ''
             sheets.setdefault(section, []).append((occurrence, MAKER_PREFIX.get(maker, '')))
         entries = list(sheets.items())
         controls, height = [], 0
@@ -303,6 +304,10 @@ class CompositeRows:
             reclaimed = max(0, right_width - panel_width)
             name_width += reclaimed * 0.4
             pdf_width += reclaimed * 0.6
+        heading_width = PDF_TITLE_WIDTH + BUTTON_GAP + self.preview_button.width
+        reduced_pdf_width = max(heading_width, pdf_width * 0.8)
+        name_width += pdf_width - reduced_pdf_width
+        pdf_width = reduced_pdf_width
         self.heading.controls[0].controls[2].width = name_width
         self.heading.controls[0].controls[3].width = material_width
         self.heading.controls[0].controls[4].width = pdf_width
@@ -347,7 +352,7 @@ class CompositeRows:
         self.active_key = key
         current = self.row_cache.get(key)
         if current is not None:
-            current['row'].bgcolor = ft.Colors.SURFACE_CONTAINER_HIGHEST
+            current['row'].bgcolor = ft.Colors.SECONDARY_CONTAINER
 
     async def activate_row(self, key, scroll=False):
         if self.normal.busy() or not self.preview_panel.visible:

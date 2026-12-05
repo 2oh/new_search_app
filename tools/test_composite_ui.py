@@ -22,6 +22,12 @@ async def exercise(scope, destination):
     composite.list.scroll_to = AsyncMock()
     normal = scope['normal_mode']
     normal.focus = AsyncMock()
+    bom_preview = scope['bom_preview']
+    assert composite.preview_button.style == normal.preview_button.style == bom_preview.button.style
+    assert composite.preview_button.width == normal.preview_button.width
+    assert composite.preview_button.height == normal.preview_button.height == bom_preview.button.height
+    assert composite.preview_panel.bgcolor == normal.preview_panel.bgcolor == bom_preview.panel.bgcolor
+    assert composite.preview_label.color == normal.preview_label.color == bom_preview.label.color
     composite.database = destination/'composite.sqlite'
     create(composite.database, destination/'books')
     normal.index_database = destination/'pdf.sqlite'
@@ -63,7 +69,25 @@ async def exercise(scope, destination):
     previous_message = normal.message.value
     composite.open_conditions()
     conditions_dialog = page._dialogs.controls[-1]
+    tail_slope_folders = {'ﾋｯﾌﾟﾀﾞｳﾝ(ﾃｰﾙｽﾛｰﾌﾟ)', 'ヒップダウン（テールスロープ）'}
     with patch.object(composite_catalog, 'Catalog', side_effect=AssertionError('catalog loaded before search')) as load_catalog:
+        choices = composite_catalog.FilterChoices(tail_slope_folders | {'タイプA'}, set(), {})
+        with patch.object(composite_catalog, 'load_filter_choices', return_value=choices):
+            await composite.choose_folders()
+            folder_dialog = page._dialogs.controls[-1]
+            find, listing = folder_dialog.content.controls
+            find.value = 'テール'
+            find.on_change(None)
+            tail_slope, = listing.controls
+            assert tail_slope.label == 'テールスロープ'
+            tail_slope.value = True
+            tail_slope.on_change(SimpleNamespace(control=tail_slope))
+            folder_dialog.actions[-1].on_click(None)
+            assert composite.folders == tail_slope_folders
+            chip, = composite.condition_controls['folders'].controls
+            assert chip.label.value == 'テールスロープ'
+            chip.on_delete(None)
+            assert not composite.folders
         await composite.choose_folders()
         folder_dialog = page._dialogs.controls[-1]
         folders = folder_dialog.content.controls[1].controls
@@ -153,6 +177,16 @@ async def exercise(scope, destination):
     with patch.object(composite, 'open_occurrence', new_callable=AsyncMock) as opened:
         await links[1].on_click(None)
         assert opened.call_args.args[0] == same_sheet
+    tail_slope_sources = [dict(original_occurrence, path=str(destination/folder/f'{index}.xlsx'),
+                               product_id=f'{index:04}', folder=folder)
+                          for index, folder in enumerate(sorted(tail_slope_folders), 1)]
+    assy, _ = composite.assy_cell(dict(group, occurrences=tail_slope_sources), True)
+    section, = assy.content.controls
+    heading, vehicles = section.content.controls
+    assert heading.value == f'{base}（テールスロープ）'
+    with patch.object(composite, 'open_occurrence', new_callable=AsyncMock) as opened:
+        await vehicles.controls[0].controls[0].on_click(None)
+        opened.assert_awaited_once_with(tail_slope_sources[0])
     # Keep the remaining regressions independent of the optional specification snapshot.
     composite.vehicle_specs = {}
     composite.row_cache.clear()
@@ -458,6 +492,9 @@ async def exercise(scope, destination):
     assert abs(composite.heading.controls[0].controls[3].width - 108) < 0.01
     assert composite.image.width == composite.preview_panel.width - 16
     assert composite.candidate_index == 0
+    divider.adjustment = 10_000
+    composite.resize_rows()
+    assert core_heading.controls[4].width >= sum(control.width for control in pdf_heading.controls) + pdf_heading.spacing
     divider.adjustment = 0
     composite.resize_rows()
     composite.tabs.selected_index = 1
@@ -487,8 +524,12 @@ async def exercise(scope, destination):
     await composite.show_candidates(group)
     original_stock = deepcopy(normal.items)
     assert composite.candidate_index == 0 and not composite.navigating_candidates
+    active_row = composite.row_cache[group['key']]['row']
+    assert active_row.bgcolor == composite.candidates.controls[0].bgcolor == ft.Colors.SECONDARY_CONTAINER
     await composite.navigate_key(SimpleNamespace(key='Arrow Right'))
     assert composite.navigating_candidates and composite.candidate_index == 0
+    assert composite.candidates.controls[0].bgcolor == ft.Colors.PRIMARY_CONTAINER
+    assert active_row.bgcolor == ft.Colors.SECONDARY_CONTAINER
     assert '←→ PDF候補' in composite.preview_hint.value
     await composite.navigate_key(SimpleNamespace(key='ArrowRight'))
     assert composite.active_key == group['key'] and composite.candidate_index == 1
@@ -507,6 +548,7 @@ async def exercise(scope, destination):
     assert composite.candidate_index == 0
     await composite.navigate_key(SimpleNamespace(key='ArrowLeft'))
     assert not composite.navigating_candidates and composite.active_key == group['key']
+    assert composite.candidates.controls[0].bgcolor == ft.Colors.SECONDARY_CONTAINER
     second_row = next(c for c in composite.candidates.controls if c.data == 1)
     await second_row.content.controls[0].on_click(None)
     assert composite.candidate_index == 1 and composite.navigating_candidates
@@ -607,7 +649,7 @@ async def exercise(scope, destination):
     composite.set_preview_visibility(True)
     await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
     assert composite.active_key == '0' and len(composite.selection)==1500
-    assert composite.row_cache['0']['row'].bgcolor == ft.Colors.SURFACE_CONTAINER_HIGHEST
+    assert composite.row_cache['0']['row'].bgcolor == ft.Colors.SECONDARY_CONTAINER
 
     class RowLookupsOnly(dict):
         def items(self):
@@ -617,7 +659,7 @@ async def exercise(scope, destination):
         await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
     assert composite.active_key == '1'
     assert composite.row_cache['0']['row'].bgcolor is None
-    assert composite.row_cache['1']['row'].bgcolor == ft.Colors.SURFACE_CONTAINER_HIGHEST
+    assert composite.row_cache['1']['row'].bgcolor == ft.Colors.SECONDARY_CONTAINER
     await composite.navigate_key(SimpleNamespace(key='a'))
     assert composite.active_key == '1'
     composite.view.visible = False
@@ -770,7 +812,7 @@ async def serialized_row_lifecycle(destination):
         cached = mode.row_cache['0']['row']
         mode.expand_row('0')
         assert mode.row_cache['0']['row'] is not cached
-        assert mode.row_cache['0']['row'].bgcolor == ft.Colors.SURFACE_CONTAINER_HIGHEST
+        assert mode.row_cache['0']['row'].bgcolor == ft.Colors.SECONDARY_CONTAINER
         mode.set_active_row(None)
         assert mode.row_cache['0']['row'].bgcolor is None
         for index in range(20):
@@ -810,6 +852,13 @@ async def serialized_row_lifecycle(destination):
             session.page.width = width
             mode.resize_rows()
             headings = mode.heading.controls[0].controls
+            flexible = max(0, width - min(660, max(370, width * 0.35)) - 430)
+            previous_pdf = max(224, flexible * 4 / 7 * 0.75)
+            previous_name = max(81, flexible * 3 / 7 * 0.54)
+            pdf_heading = headings[4].content
+            button_space = sum(control.width for control in pdf_heading.controls) + pdf_heading.spacing
+            assert abs(headings[4].width - max(button_space, previous_pdf * 0.8)) < 0.01
+            assert abs(headings[2].width + headings[4].width - (previous_name + previous_pdf)) < 0.01
             for row in mode.row_cache.values():
                 assert [cell.width for cell in row['core'].controls] == [cell.width for cell in headings]
         pack(session.get_page_patch())

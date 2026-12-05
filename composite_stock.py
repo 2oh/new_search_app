@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from normal_search import path_key
-from part_rules import compact_material, display_material, part_key
+from part_rules import compact_material, display_material, fullwidth_part_name, part_key
 from pdf_catalog import save_json
 
 
@@ -40,6 +40,9 @@ def load(path):
         raise ValueError('部品ストックのバージョンが不正です')
     by_key = {}
     for item in validate(data.get('items')):
+        item['name'] = fullwidth_part_name(item['name'])
+        for occurrence in item['occurrences']:
+            occurrence['name'] = fullwidth_part_name(occurrence['name'])
         item['material'] = display_material(compact_material(item['material']))
         if item['identifier']:
             item['key'] = part_key(item['identifier'], item['material'])

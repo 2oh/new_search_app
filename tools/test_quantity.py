@@ -32,7 +32,8 @@ async def run(root):
         ws.title = '数量確認'
         ws.append(['品番', 'PG名', '品名', '材料', '数量'])
         for i, quantity in enumerate(['各１', None, 2, 3, 0, '各１', 1.5, 0, None, 4, None], 1):
-            ws.append([f'PART-{i:03}', f'PG-{i:03}', '部品', '鉄', quantity])
+            name = 'ﾌﾞﾗｹｯﾄ (A-1)\nﾊﾟﾈﾙ' if i == 1 else '部品'
+            ws.append([f'PART-{i:03}', f'PG-{i:03}', name, '鉄', quantity])
         yellow = PatternFill('solid', fgColor='FFFFFF00')
         ws.merge_cells('E2:E3')
         ws['E2'].fill = yellow
@@ -81,6 +82,9 @@ async def run(root):
             assert len(df) == 11, df
             assert list(df['出力可否']) == ['不可', '不可', '不可', '可', '不可', '可', '可', '不可', '不可', '可', '可'], df
             assert list(df['数量']) == ['各１', '各１', 2, 3, 0, '各１', 1.5, 0, 0, 4, 4], df
+            assert df.iloc[0][['品名', '品番', 'PG名', '材料']].tolist() == ['ブラケット　（Ａ－１）\nパネル', 'PART-001', 'PG-001', '鉄']
+            csv_df = scope['build_result_csv_df'](df)
+            assert csv_df.iloc[0]['品名'] == df.iloc[0]['品名']
             expected = ['各１', '各１', '2', '3', '0', '各１', '1.5', '0', '0', '4', '4']
             for width in (1200, 1920):
                 page.width = width
@@ -88,12 +92,14 @@ async def run(root):
                 table = scope['table']
                 column = next(i for i, c in enumerate(table.columns) if texts(c.label) == ['数量'])
                 assert [texts(r.cells[column].content) for r in table.rows] == [[v] for v in expected]
+                name_column = next(i for i, c in enumerate(table.columns) if texts(c.label) == ['品名'])
+                assert texts(table.rows[0].cells[name_column].content) == ['ブラケット　（Ａ－１）', 'パネル']
                 assert table.columns[column].fixed_width == 64
                 assert table.data_row_height >= 72
             for value in (0, '0', '0.0', ' 0 ', '0,000'):
-                assert scope['is_zero_quantity'](value)
+                assert app.is_zero_quantity(value)
             for value in ('各１', 2, 1.5, '', None):
-                assert not scope['is_zero_quantity'](value)
+                assert not app.is_zero_quantity(value)
             session.get_page_patch()
             print('PASS: merged/unmerged/rectangular fills, row offsets, extraction, zero exclusion, quantity text and both layouts')
         finally:
