@@ -8614,6 +8614,104 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 
 
 
+【v1.4.33 検索語の直後の英数字を除く】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.33
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+初回は上のコマンドで分離サンプルを作る。同じサンプルを再度開く場合は --new-sample を外す。
+
+1. PDFファイル名モードの含む文字列に 824610 と入力して検索する。
+   「作図照合サンプル【８２４６１０３】.pdf」が見つかる。
+
+2. 824610$ に変えて検索する。
+   直後に数字の3が続いているため、結果は0件になる。
+
+3. 8246103$ に変えて検索する。
+   直後は括弧なので、同じPDFが1件見つかる。
+
+4. 複合モードで 8246103$ を検索する。
+   部品 U8246103-A と、車番2001の「架台」シートが各1件見つかる。
+
+5. 含む文字列をそのままにし、除く文字列に 824610$ と入力して検索する。
+   部品は残る。除く文字列を 8246103$ に変えると結果は0件になる。
+
+6. PDFファイル名と複合で、含む欄同士、除く欄同士の入力例とホバー説明を見比べる。
+   入力欄をクリックすると同じ説明が画面下部に表示される。そのまま入力でき、約5秒で説明が消える。
+
+7. 複合に切り替え、検索文字列欄をクリックせずに入力できることを確認する。
+   複合で別の欄をクリックしてから終了する。
+   同じサンプルを次のコマンドで開き直す（以後の再起動確認も、このコマンドを使う）。
+   & 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py
+   複合で起動し、クリックせずに検索文字列へ入力できることを確認する。
+   次にPDFファイル名へ切り替えて終了し、同じコマンドで開き直す。
+   PDFファイル名で起動し、検索文字列へ入力できることを確認する。
+   ホバーとクリックの両方で、説明が大きめの文字で表示され、3行目は空行、4行目は $ の説明になる。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログや、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "fix: support right boundary in search terms"
+git push -u origin codex/ui-v1.4.33
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.33
+git push origin main
+git tag --list v1.4.33
+git ls-remote --tags origin refs/tags/v1.4.33
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.33 -m "Release v1.4.33"
+git push origin v1.4.33
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1433-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.33).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.33を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.33).exe
+・RELEASE_NOTES.txt、COMPOSITE_SETUP.md
+
+旧EXEを保管してから配置する。既存の設定、ストック、配信データ、バッチを引き続き使う。
+
+
+
+
+
+
+
+
 
 
 

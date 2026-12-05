@@ -119,6 +119,37 @@ class CompositeTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.catalog.search(start='2026-12-01',end='2026-11-01')
         self.assertTrue(any(o['product_id'] == '' for g in all_groups for o in g['occurrences']))
 
+    def test_right_boundary_for_composite_bom_and_pdf_filename_terms(self):
+        rows = [(1, 'H8246103', 'AB30'), (2, 'H8765432', 'Ｂ３０１'),
+                (5, 'H2222222', 'B30A'), (9, 'H3333333', 'B30A')]
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany("UPDATE parts SET number=?,pg='',name=?,search_text=? WHERE id=?",
+                           [(number, name, catalog.normalized('\0'.join((number, name, 'SS400'))), key)
+                            for key, number, name in rows])
+        model = catalog.Catalog(self.database)
+        valid = self.root / 'B30（右）8765432.pdf'
+        later_match = self.root / 'Ｂ３０Ａ B30用 3333333.pdf'
+        longer = self.root / 'B301 2222222.pdf'
+        excluded = self.root / 'B30 2222222 NG.pdf'
+        paths = [valid, later_match, longer, excluded]
+
+        def search(contains, excludes):
+            candidates, numbers = catalog.prepare_pdf_search(paths, contains=contains, excludes=excludes)
+            conditions = dict(contains=contains, excludes=excludes, pdfs_by_number=numbers)
+            return candidates, model.search(**conditions), model.search_sheets(**conditions)
+
+        candidates, groups, sheets = search('Ｂ３０＄', 'NG$')
+        self.assertEqual([valid, later_match, longer], candidates)
+        self.assertEqual({g['identifier']: g['pdfs'] for g in groups}, {
+            'H8246103': [], 'H8765432': [str(valid)], 'H3333333': [str(later_match)]})
+        self.assertEqual({row['product_id']: row['hits'] for row in sheets}, {'0001': 2, '1003': 1})
+
+        candidates, groups, sheets = search('B30', 'B30$')
+        self.assertEqual([longer], candidates)
+        self.assertEqual({'H8765432', 'H2222222', 'H3333333'}, {g['identifier'] for g in groups})
+        self.assertEqual({row['product_id']: row['hits'] for row in sheets},
+                         {'0001': 1, '1002': 1, '1003': 1})
+
     def test_stock_pdf_links_and_atomic_export(self):
         paths = [self.root/'123 first.pdf', self.root/'123 second.pdf']
         groups = catalog.attach_pdfs(self.catalog.search(ids='0001', contains='SS400'), paths)

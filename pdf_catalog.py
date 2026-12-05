@@ -14,7 +14,7 @@ import unicodedata
 import uuid
 from urllib.parse import quote
 
-from normal_search import SearchLimitExceeded, path_key
+from normal_search import SearchLimitExceeded, SearchTerms, path_key
 
 VERSION = '1'
 MANIFEST = 'pdf-latest.json'
@@ -240,11 +240,13 @@ def matching_rows(database, words, excludes, progress_callback, *, allow_empty=F
         if info.get('schema') != VERSION or info.get('kind') != 'pdf-index':
             raise ValueError('未対応のPDF索引DBです')
         total = int(info['count'])
+        included_terms, excluded_terms = SearchTerms(words), SearchTerms(excludes)
         def rows():
             if progress_callback:
                 progress_callback(0, total)
             for number, row in enumerate(db.execute('SELECT path, stem, mtime_ns FROM files'), 1):
-                if (words or allow_empty) and all(word in row['stem'] for word in words) and not any(word in row['stem'] for word in excludes):
+                stem = row['stem']
+                if (words or allow_empty) and included_terms.matches_all(stem) and not excluded_terms.matches_any(stem):
                     yield row['path'], row['mtime_ns']
                 if progress_callback and (number % 100 == 0 or number == total):
                     progress_callback(number, total)

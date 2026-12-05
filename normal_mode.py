@@ -10,6 +10,7 @@ import flet_datatable2 as dt2
 import pdf_catalog
 from update_age import format_updated
 from normal_search import StackStore, add_to_stack, file_info, parse_search_query, path_key, search_files
+from search_help import EXCLUDE_HINT, INCLUDE_HINT
 from stock_delete_dialog import confirm_stock_removal
 from normal_preview import HEADING_HEIGHT, FILE_NAME_TITLE_WIDTH, NormalPreview
 from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING, PreviewDivider
@@ -78,11 +79,10 @@ class NormalMode(NormalPreview):
         self.activation_generation = 0
         self.preview_running = False
         self.preview_pending = None
-        self.query = ft.TextField(label='検索文字列', hint_text='空白区切り（例：A B）でAND検索。ファイル名内のA・Bの出現順に関係なく検索されます。空白を含む文字列は " " で囲みます（例："ab c"）。',
+        self.query = ft.TextField(label='検索文字列', hint_text=INCLUDE_HINT,
                                   expand=True, on_submit=self.search, on_focus=self.caret_end)
-        self.exclude = ft.TextField(label='除く文字列', hint_text='空白区切り・いずれか一致で除外', expand=True, on_submit=self.search)
+        self.exclude = ft.TextField(label='除く文字列', hint_text=EXCLUDE_HINT, expand=True, on_submit=self.search)
         self.search_button = ft.Button('検索', on_click=self.search, style=button_style)
-        self.query.tooltip = self.query.hint_text
         self.search_indicator = ft.ProgressBar(width=160, height=6, value=None, visible=False)
         self.folder_filter = FolderFilter(page, PDF_RESULT_LIMIT)
         self.folder_button = ft.OutlinedButton('フォルダで絞り込み', icon=ft.Icons.ARROW_DROP_DOWN,
@@ -184,7 +184,7 @@ class NormalMode(NormalPreview):
             self.index_label.value = 'PDF索引：未取得（設定から配信元を指定してください）'
         self.index_label.tooltip = self.index_label.value
 
-    async def sync_index(self, event=None):
+    async def sync_index(self, event=None, *, keep_search_inputs=False):
         if self.busy():
             return
         self.close_folder_filter()
@@ -194,7 +194,7 @@ class NormalMode(NormalPreview):
             return
         if self.on_sync_started:
             self.on_sync_started()
-        self.set_busy(True)
+        self.set_busy(True, keep_search_inputs=keep_search_inputs)
         self.sync_status.value = '検索データの最新版を確認しています…'
         self.index_controls.disabled = True
         self.page.update()
@@ -236,7 +236,7 @@ class NormalMode(NormalPreview):
             # Avoid replacing a DB while another app operation owns the shared busy flag.
             while self.busy():
                 await asyncio.sleep(0.1)
-            await self.sync_index()
+            await self.sync_index(keep_search_inputs=True)
 
     @staticmethod
     def new_table():
@@ -282,7 +282,7 @@ class NormalMode(NormalPreview):
         self.remove_stock_button.disabled = locked or not selected
         self.clear_stock_button.disabled = locked or not self.items
 
-    def activate(self, active):
+    def activate(self, active, *, focus=True):
         if not active:
             self.close_preview()
             self.close_folder_filter()
@@ -294,11 +294,12 @@ class NormalMode(NormalPreview):
             self.refresh_index_label()
             self.resize()
             self.message.value = self.load_error or self.folder_result_message()
-            self.page.run_task(self.activate_async)
+            self.page.run_task(self.activate_async, focus=focus)
 
-    async def activate_async(self):
+    async def activate_async(self, *, focus=True):
         generation = self.activation_generation
-        await self.focus()
+        if focus:
+            await self.focus()
         paths = [i['path'] for i in self.items]
         if paths:
             metadata = await asyncio.to_thread(lambda: {path_key(p): file_info(p) for p in paths})

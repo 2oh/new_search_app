@@ -87,6 +87,37 @@ async def run(root):
                 normal.query.value = 'abc'
                 normal.caret_end()
                 assert normal.query.selection.base_offset == normal.query.selection.extent_offset == 3
+                composite = scope['composite_mode']
+                composite.query.focus = AsyncMock()
+                assert normal.query.hint_text == composite.query.hint_text == '空白区切りでAND検索（例："ab c"）'
+                assert normal.exclude.hint_text == composite.exclude.hint_text == '空白区切り・いずれか一致で除外'
+                assert normal.query.label == composite.query.label == '検索文字列'
+                assert normal.query.tooltip.message == composite.query.tooltip.message
+                assert normal.exclude.tooltip.message == composite.exclude.tooltip.message
+                assert normal.query.tooltip.message.splitlines() == [
+                    '空白で区切り（例：Ａ Ｂ Ｃ）、ＡＢＣ全てを含むものを検索します。語順は問いません。',
+                    '空白を含む語は " " で囲みます（例："ab c"）。',
+                    '',
+                    '語末に $ を付けると、直後に英数字が続く一致を除きます。',
+                ]
+                assert normal.exclude.tooltip.message.splitlines() == [
+                    '空白で区切り（例：Ａ Ｂ Ｃ）、ＡＢＣのいずれかを含むものを除外します。',
+                    '空白を含む語は " " で囲みます（例："ab c"）。',
+                    '',
+                    '語末に $ を付けると、直後に英数字が続かない一致だけで除外します。',
+                ]
+                assert all(field.always_call_on_tap for field in
+                           (normal.query, normal.exclude, composite.query, composite.exclude))
+                popup, = page.overlay
+                assert popup.ignore_interactions and not popup.visible
+                with patch('search_help.CLICK_HELP_SECONDS', 0):
+                    for field in (normal.query, normal.query, normal.exclude):
+                        await field.on_click(SimpleNamespace(control=field))
+                        assert popup.visible and popup.content.content.value == field.tooltip.message
+                        assert popup.content.content.size == field.tooltip.text_style.size == 16
+                        assert normal.query.selection.base_offset == normal.query.selection.extent_offset == 3
+                        await asyncio.sleep(0.01)
+                        assert not popup.visible
                 normal.focus = AsyncMock()
                 normal.query.value = 'F123'
                 await normal.search()
@@ -540,7 +571,8 @@ async def run(root):
                     restart.get_page_patch()
                     restart_token = helper._context_page.set(restart.page)
                     try:
-                        with patch('normal_mode.NormalMode.focus', new_callable=AsyncMock):
+                        with (patch('normal_mode.NormalMode.focus', new_callable=AsyncMock),
+                              patch.object(app.ft.TextField, 'focus', new_callable=AsyncMock)):
                             sys.setprofile(capture_restart)
                             app.main(restart.page)
                             sys.setprofile(old_profile)

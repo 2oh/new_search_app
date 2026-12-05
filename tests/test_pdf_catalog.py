@@ -50,6 +50,34 @@ class PdfCatalogTests(unittest.TestCase):
             catalog.search(self.database, words, max_results=2)
         self.assertEqual(2, len(catalog.search(self.database, words, excludes=('newer',), max_results=2)[1]))
 
+    def test_right_boundary_for_pdf_search_and_folder_exclusions(self):
+        matches = {'AB30.pdf', 'B30 TOP.pdf', 'b30-2.pdf', 'B30（右）.pdf',
+                   'Ｂ３０用.pdf', 'B301 B30.pdf', '組立 B30.pdf', 'B30_.pdf'}
+        longer = {'B301.pdf', 'Ｂ３０Ａ.pdf', 'Ｂ３０１.pdf', '組立 B30A.pdf'}
+        files = []
+        for name in matches | longer:
+            path = self.root / 'a' / name
+            path.touch()
+            files.append(path)
+        self.build()
+
+        def names(rows):
+            return {Path(row['path']).name for row in rows}
+
+        words = parse_search_query('Ｂ３０＄')
+        self.assertEqual(matches, names(search_files(words, files)))
+        self.assertEqual(matches, names(catalog.search(self.database, words)[1]))
+        words = parse_search_query('b30')
+        self.assertEqual(matches | longer, names(catalog.search(self.database, words)[1]))
+        _, folders = catalog.search_folders(self.database, words, excludes=parse_search_query('b30$ ほか'))
+        self.assertEqual(longer, names(folders.results({('a',)}, limit=20)[1]))
+        for query, expected in (
+            ('"組立 B30"$', {'組立 B30.pdf'}),
+            ('組立/B30$', {'組立 B30.pdf'}),
+            ('B30$/TOP', {'B30 TOP.pdf'}),
+        ):
+            self.assertEqual(expected, names(catalog.search(self.database, parse_search_query(query))[1]), query)
+
     def test_folder_matches_count_root_subtrees_and_overlapping_choices(self):
         for relative in ('F123.pdf', 'a/deep/F123.pdf', 'ab/F123.pdf'):
             extra = self.root / relative

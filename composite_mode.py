@@ -19,6 +19,7 @@ from part_rules import DEFAULT_RULES
 from update_age import format_updated
 from composite_rows import CompositeRows
 from normal_search import SearchLimitExceeded
+from search_help import EXCLUDE_HINT, INCLUDE_HINT
 from preview_layout import HINT_HEIGHT, TOOLBAR_HEIGHT, PreviewOpening
 from sheet_stock_view import SheetStockView
 from stock_delete_dialog import confirm_stock_removal
@@ -69,6 +70,7 @@ class CompositeMode(CompositeRows):
         self.active_tab = 0
         self.sheet_stock = SheetStockView(self, self.stock_path.with_name('sheet_stock.json'),
             button_style=button_style, selection_style=selection_style)
+        self.activation_generation = 0
         self.preview_generation = 0
         self.preview_opening = PreviewOpening(page)
         self.preview_group = None
@@ -80,8 +82,8 @@ class CompositeMode(CompositeRows):
         self.index_label = ft.Text(size=12, max_lines=3, overflow=ft.TextOverflow.ELLIPSIS)
         self.sync_status = ft.Text(size=12, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS)
         self.refresh_index_label()
-        self.query = ft.TextField(label='含む文字列', hint_text='空白区切りでAND検索（例："ab c"）', expand=True, on_submit=self.search)
-        self.exclude = ft.TextField(label='除く文字列', hint_text='いずれかを含む明細を除外', expand=True, on_submit=self.search)
+        self.query = ft.TextField(label='検索文字列', hint_text=INCLUDE_HINT, expand=True, on_submit=self.search)
+        self.exclude = ft.TextField(label='除く文字列', hint_text=EXCLUDE_HINT, expand=True, on_submit=self.search)
         self.progress = ft.ProgressBar(value=None, visible=False, width=140)
         self.search_button = ft.Button('検索', width=76, on_click=self.search)
         self.clear_button = ft.OutlinedButton('条件クリア', on_click=self.clear_conditions)
@@ -200,6 +202,7 @@ class CompositeMode(CompositeRows):
         return ''
 
     def activate(self, active):
+        self.activation_generation += 1
         if not active and (self.preview_panel.visible or self.preview_opening.button is not None):
             self.close_preview()
             self.resize_rows()
@@ -209,6 +212,11 @@ class CompositeMode(CompositeRows):
             self.refresh_index_label()
             self.normal.refresh_index_label()
             self.normal.message.value = self.load_error or '構成部品表の明細を検索し、品番／PG＋材料でまとめます'
+
+    async def focus_search(self, generation):
+        if (generation == self.activation_generation and self.view.visible
+                and not self.normal.busy() and not self.query.disabled and not self.preview_panel.visible):
+            await self.query.focus()
 
     async def ensure_catalog(self):
         if self.catalog is None:

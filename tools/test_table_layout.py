@@ -45,6 +45,7 @@ async def run(root):
             sys.setprofile(capture)
             app.main(page)
             sys.setprofile(profile)
+            scope['composite_mode'].query.focus = AsyncMock()
             assert scope['header_gestures'].on_tap is scope['refocus_preview_after_header_click']
             table = scope['table']
             assert table.fixed_top_rows == 1

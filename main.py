@@ -14,6 +14,7 @@ import queue
 import tempfile
 from windows_file_actions import create_explorer_shortcut
 from input_focus import InputFocus
+from search_help import install_search_help
 from reference_data import ReferenceData
 from app_theme import apply_theme
 from normal_mode import NormalMode
@@ -29,7 +30,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.32"
+APP_VERSION = "v1.4.33"
 PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -990,9 +991,10 @@ def main(page: ft.Page):
     mode_action_gap = 6
     search_field_height = 48
 
-    def update_mode_fields():
+    def update_mode_fields(*, initial=False):
         bom_active = mode_dropdown.value == '構成部品表'
         composite_active = mode_dropdown.value == '複合'
+        normal_active = mode_dropdown.value == "PDFファイル名"
         manual_field = composite_mode.search_controls if composite_active else normal_mode.search_controls
         clear_button = composite_mode.clear_button if composite_active else normal_mode.clear_button
         search_actions = ([composite_mode.progress, composite_mode.search_button] if composite_active else
@@ -1011,18 +1013,18 @@ def main(page: ft.Page):
         composite_mode.resize_filter_row(normal_mode.root_display.width)
         set_excel_ui_enabled(bom_active)
 
-        normal_active = mode_dropdown.value == "PDFファイル名"
-        bom_active = mode_dropdown.value == "構成部品表"
-        composite_mode.activate(mode_dropdown.value == "複合")
+        composite_mode.activate(composite_active)
         reference_data.set_mode(mode_dropdown.value)
-        composite_mode.filters.visible = mode_dropdown.value == "複合"
-        normal_mode.activate(normal_active)
+        composite_mode.filters.visible = composite_active
+        normal_mode.activate(normal_active, focus=not initial)
         excel_control_row.visible = bom_active
         table_toolbar.visible = bom_active
         result_area.visible = bom_active
         if not bom_active:
             bom_preview.close()
         page.update()
+        if composite_active and not initial:
+            page.run_task(composite_mode.focus_search, composite_mode.activation_generation)
 
     def on_mode_change(e):
         if pdf_action_state["processing"]:
@@ -3149,6 +3151,8 @@ def main(page: ft.Page):
     def set_pdf_action_processing(
         processing: bool,
         status_message: str | None = None,
+        *,
+        keep_search_inputs: bool = False,
     ):
         """
         Excel読込・抽出・PDF検索・出力中の編集を止め、終了時に元の状態へ戻す。
@@ -3159,9 +3163,14 @@ def main(page: ft.Page):
         if processing:
             controls = [folder_settings_row, reference_actions, reference_panel, mode_dropdown, excel_control_row,
                         table_header, table_area, exit_button,
-                        normal_mode.view, normal_mode.search_controls, composite_mode.view, composite_mode.search_controls,
+                        normal_mode.view, composite_mode.view,
                         normal_mode.search_button,
                         composite_mode.search_button, composite_mode.filters]
+            if keep_search_inputs:
+                # Startup fetch should not disable a focused TextField and drop the native caret.
+                controls.extend((normal_mode.folder_button, normal_mode.clear_button, composite_mode.clear_button))
+            else:
+                controls.extend((normal_mode.search_controls, composite_mode.search_controls))
             pdf_action_state["disabled_before"] = [(c, c.disabled) for c in controls]
             for control in controls:
                 control.disabled = True
@@ -3692,6 +3701,8 @@ def main(page: ft.Page):
     normal_mode.search_indicator.height = composite_mode.progress.height = 6
     for field in (normal_mode.query, normal_mode.exclude, composite_mode.query, composite_mode.exclude):
         field.height = search_field_height
+    install_search_help(page, (normal_mode.query, composite_mode.query),
+                        (normal_mode.exclude, composite_mode.exclude))
     for field in (normal_mode.query, normal_mode.exclude, composite_mode.query,
                   composite_mode.exclude, composite_mode.ids, composite_mode.start, composite_mode.end):
         input_focus.bind(field, select_all=True)
@@ -3839,8 +3850,22 @@ def main(page: ft.Page):
 
     page.add(layout)
 
-    update_mode_fields()
-    page.run_task(normal_mode.startup_sync)
+    update_mode_fields(initial=True)
+    initial_composite_generation = composite_mode.activation_generation
+    initial_normal_generation = normal_mode.activation_generation
+
+    async def start_reference_data():
+        try:
+            if input_focus.active is None:
+                if mode_dropdown.value == "複合":
+                    await composite_mode.focus_search(initial_composite_generation)
+                elif (mode_dropdown.value == "PDFファイル名"
+                      and normal_mode.activation_generation == initial_normal_generation):
+                    await normal_mode.focus()
+        finally:
+            await normal_mode.startup_sync()
+
+    page.run_task(start_reference_data)
     page.run_task(reference_data.periodic)
 
 

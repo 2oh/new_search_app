@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import unicodedata
 
@@ -32,6 +33,27 @@ def parse_search_query(text):
     return [word for word in words if word.strip()]
 
 
+class SearchTerms:
+    """Match parsed terms against text already normalized with NFKC and casefold."""
+
+    def __init__(self, words):
+        self.substrings = []
+        self.boundaries = []
+        for word in words:
+            if len(word) > 1 and word.endswith('$'):
+                self.boundaries.append(re.compile(re.escape(word[:-1]) + r'(?![a-z0-9])'))
+            else:
+                self.substrings.append(word)
+
+    def matches_all(self, text):
+        return all(word in text for word in self.substrings) and (
+            not self.boundaries or all(pattern.search(text) for pattern in self.boundaries))
+
+    def matches_any(self, text):
+        return any(word in text for word in self.substrings) or (
+            bool(self.boundaries) and any(pattern.search(text) for pattern in self.boundaries))
+
+
 def path_key(path):
     return os.path.normcase(os.path.abspath(os.path.normpath(path)))
 
@@ -45,6 +67,7 @@ def search_files(words, files, progress_callback=None):
     """Only the stem matches; neither directory names nor .pdf is searchable."""
     if not words:
         return []
+    terms = SearchTerms(words)
     results = []
     total = len(files)
     if progress_callback:
@@ -52,7 +75,7 @@ def search_files(words, files, progress_callback=None):
     for number, path in enumerate(files, 1):
         path = Path(path)
         stem = unicodedata.normalize('NFKC', path.stem).casefold()
-        if all(word in stem for word in words):
+        if terms.matches_all(stem):
             results.append(file_info(str(path.absolute())))
         if progress_callback and (number % 100 == 0 or number == total):
             progress_callback(number, total)

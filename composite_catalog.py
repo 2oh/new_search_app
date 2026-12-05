@@ -10,7 +10,7 @@ import shutil
 import unicodedata
 import uuid
 
-from normal_search import SearchLimitExceeded, parse_search_query, path_key
+from normal_search import SearchLimitExceeded, SearchTerms, parse_search_query, path_key
 from part_rules import DEFAULT_RULES, FULLWIDTH_ALNUM, compact_material, display_material, eligible, fullwidth_part_name, part_key
 from pdf_catalog import connect, digest, operation_lock
 
@@ -52,6 +52,7 @@ def prepare_pdf_search(paths, *, contains='', excludes='', progress=None):
     includes, excludes = parse_search_query(contains), parse_search_query(excludes)
     if not includes and not excludes:
         return paths, {}
+    included_terms, excluded_terms = SearchTerms(includes), SearchTerms(excludes)
     candidates = []
     pdfs_by_number = defaultdict(list)
     total = len(paths)
@@ -60,10 +61,10 @@ def prepare_pdf_search(paths, *, contains='', excludes='', progress=None):
             progress((f'PDFファイル名の検索：{index}/{total}件', index / total))
         stem = Path(path).stem
         text = normalized(stem)
-        if any(word in text for word in excludes):
+        if excluded_terms.matches_any(text):
             continue
         candidates.append(path)
-        if includes and all(word in text for word in includes):
+        if includes and included_terms.matches_all(text):
             for number in dict.fromkeys(drawing_numbers(stem)):
                 pdfs_by_number[number].append(str(path))
     return candidates, pdfs_by_number
@@ -231,7 +232,8 @@ class Catalog:
 
     def matching_rows(self, *, contains='', excludes='', folders=(), sheets=(), ids='', start='', end='', vehicles=None,
                       pdfs_by_number=None, progress=None, progress_label='明細検索・部品集約'):
-        includes, excludes = parse_search_query(contains), parse_search_query(excludes)
+        included_terms = SearchTerms(parse_search_query(contains))
+        excluded_terms = SearchTerms(parse_search_query(excludes))
         ids = set(filter(None, re.split(r'[\s,、]+', ids.strip())))
         if any(not re.fullmatch('[0-9]{4}', value) for value in ids):
             raise ValueError('車番は4桁の数字を空白またはカンマで区切ってください')
@@ -255,14 +257,14 @@ class Catalog:
             if begin is not None and row['mtime'] < begin or finish is not None and row['mtime'] >= finish:
                 continue
             text = row['search_text']
-            if any(word in text for word in excludes):
+            if excluded_terms.matches_any(text):
                 continue
             numbers = ()
             if pdfs_by_number:
                 numbers = tuple(number for number in (
                     drawing_numbers(str(row['number'] or '')) + drawing_numbers(row['resolved_pg'])
                 ) if number in pdfs_by_number)
-            if numbers or all(word in text for word in includes):
+            if numbers or included_terms.matches_all(text):
                 yield row, numbers
 
     def search(self, *, progress=None, max_results=None, pdfs_by_number=None, **conditions):

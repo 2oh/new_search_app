@@ -1,6 +1,7 @@
 """Real Flet control/session regression without native Excel or live network paths."""
 import asyncio
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import sys
@@ -18,6 +19,7 @@ async def exercise(scope, destination):
     import flet as ft
     import pdf_catalog
     composite = scope['composite_mode']
+    composite.query.focus = AsyncMock()
     composite.key_target.focus = AsyncMock()
     composite.list.scroll_to = AsyncMock()
     normal = scope['normal_mode']
@@ -897,15 +899,33 @@ async def serialized_row_lifecycle(destination):
 
 
 async def run():
+    from flet.controls.base_control import BaseControl
+    from flet.messaging.protocol import configure_encode_object_for_msgpack
+    import msgpack
+    import pdf_catalog
+    from composite_demo import select_demo
+
     root = Path(__file__).resolve().parents[1]
     app = load('composite_test_app',root/'main.py')
     helper = load('composite_test_helper',root/'tools/frozen_selftest.py')
+    encode = configure_encode_object_for_msgpack(BaseControl)
+
+    class PackedConnection(helper.MemoryConnection):
+        serialize = True
+
+        def send_message(self, message):
+            if self.serialize:
+                msgpack.packb([message.action, message.body], default=encode, use_bin_type=True)
+
     with tempfile.TemporaryDirectory(prefix='composite-ui-') as directory:
         previous = Path.cwd()
-        os.chdir(directory)
-        session = helper.Session(helper.MemoryConnection())
+        storage = Path(directory) / 'samples'
+        sample = select_demo(storage, new=True)
+        os.chdir(sample)
+        connection = PackedConnection()
+        session = helper.Session(connection)
         session.start_updates_scheduler()
-        session.get_page_patch()
+        msgpack.packb(session.get_page_patch(), default=encode, use_bin_type=True)
         token = helper._context_page.set(session.page)
         scope = {}
         old = sys.getprofile()
@@ -913,9 +933,74 @@ async def run():
             if event == 'return' and frame.f_code is app.main.__code__:
                 scope.update(frame.f_locals)
         try:
-            sys.setprofile(capture)
-            app.main(session.page)
-            sys.setprofile(old)
+            focus_requested = asyncio.Event()
+            sync_started = asyncio.Event()
+            sync_finished = asyncio.Event()
+            release_sync = threading.Event()
+            loop = asyncio.get_running_loop()
+            sync_pdf_index = pdf_catalog.sync
+
+            def slow_sync(*args, **kwargs):
+                loop.call_soon_threadsafe(sync_started.set)
+                if not release_sync.wait(5):
+                    raise AssertionError('startup sync was not released by the test')
+                return sync_pdf_index(*args, **kwargs)
+
+            async def record_focus(field):
+                assert field.page is session.page
+                focus_requested.set()
+
+            with (patch.object(app.ft.TextField, 'focus', autospec=True, side_effect=record_focus) as focus,
+                  patch.dict(os.environ, {'LOCALAPPDATA': str(sample / 'local')}),
+                  patch.object(pdf_catalog, 'sync', side_effect=slow_sync)):
+                try:
+                    sys.setprofile(capture)
+                    app.main(session.page)
+                    sys.setprofile(old)
+                    composite = scope['composite_mode']
+                    normal = scope['normal_mode']
+                    refresh_after_sync = normal.on_sync_finished
+
+                    async def after_sync():
+                        await refresh_after_sync()
+                        sync_finished.set()
+
+                    normal.on_sync_finished = after_sync
+                    assert composite.view.visible and composite.query.label == '検索文字列'
+                    await asyncio.wait_for(focus_requested.wait(), timeout=1)
+                    focus.assert_awaited_once_with(composite.query)
+                    await asyncio.wait_for(sync_started.wait(), timeout=2)
+                    assert normal.busy() and composite.search_button.disabled
+                    assert not composite.search_controls.disabled and not composite.query.disabled
+                    composite.query.value = '8246103$'
+                    composite.exclude.on_focus(None)
+                finally:
+                    release_sync.set()
+                await asyncio.wait_for(sync_finished.wait(), timeout=4)
+                assert not normal.busy() and not composite.search_button.disabled
+                assert composite.query.value == '8246103$' and scope['input_focus'].active is composite.exclude
+                focus.assert_awaited_once_with(composite.query)
+                composite.query.value = ''
+
+                focus.reset_mock()
+                focus_requested.clear()
+                for mode in ('構成部品表', '複合', '構成部品表', '複合'):
+                    scope['mode_dropdown'].value = mode
+                    scope['on_mode_change'](None)
+                await asyncio.wait_for(focus_requested.wait(), timeout=1)
+                focus.assert_awaited_once_with(composite.query)
+
+                scope['mode_dropdown'].value = 'PDFファイル名'
+                normal.focus = AsyncMock()
+                scope['on_mode_change'](None)
+                saved_sample = select_demo(storage)
+                assert saved_sample == sample
+                assert json.loads((saved_sample / 'config.json').read_text(encoding='utf-8'))['search_mode'] == 'PDFファイル名'
+                new_sample = select_demo(storage, new=True)
+                assert new_sample != sample
+                assert json.loads((new_sample / 'config.json').read_text(encoding='utf-8'))['search_mode'] == '複合'
+
+            connection.serialize = False
             print('PASS:', await exercise(scope,Path(directory)))
         finally:
             sys.setprofile(old)
