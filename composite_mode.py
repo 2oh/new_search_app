@@ -160,7 +160,7 @@ class CompositeMode(CompositeRows):
                 try:
                     aliases = await asyncio.to_thread(catalog.load_assy_aliases, self.database)
                 except Exception as exc:
-                    status += f'（ASSY名対応表を検索時に再読込します：{exc}）'
+                    status += f'（ASSY名対応表を条件設定または検索時に再読込します：{exc}）'
                 else:
                     if self.replace_assy_aliases(aliases):
                         status += '（対象ASSYの選択を解除しました）'
@@ -326,8 +326,13 @@ class CompositeMode(CompositeRows):
         self.normal.set_busy(True, '選択肢を読み込んでいます…')
         self.page.update()
         try:
-            model = await self.ensure_catalog()
-            options = sorted(set(getattr(model, attribute)) | getattr(self, attribute))
+            choices = self.catalog
+            if choices is None:
+                choices = await asyncio.to_thread(catalog.load_filter_choices, self.database)
+                if choices.assy_aliases != self.assy_aliases:
+                    self.replace_assy_aliases(choices.assy_aliases)
+                    self.render()
+            options = sorted(set(getattr(choices, attribute)) | getattr(self, attribute))
         except Exception as exc:
             failed = True
             self.message(f'構成部品表DBを読み込めません：{exc}')

@@ -59,9 +59,56 @@ async def exercise(scope, destination):
     composite.resize_filter_row(normal.root_display.width)
     assert composite.view.visible and not normal.view.visible and not scope['result_area'].visible
     assert [o.key for o in scope['mode_dropdown'].options] == ['PDFファイル名','複合','構成部品表']
+    page = scope['page']
+    previous_message = normal.message.value
+    composite.open_conditions()
+    conditions_dialog = page._dialogs.controls[-1]
+    with patch.object(composite_catalog, 'Catalog', side_effect=AssertionError('catalog loaded before search')) as load_catalog:
+        await composite.choose_folders()
+        folder_dialog = page._dialogs.controls[-1]
+        folders = folder_dialog.content.controls[1].controls
+        assert [box.label for box in folders] == ['タイプA', 'タイプB']
+        folders[0].value = True
+        folders[0].on_change(SimpleNamespace(control=folders[0]))
+        folder_dialog.actions[-2].on_click(None)
+        assert not composite.folders
+        await composite.choose_folders()
+        folder_dialog = page._dialogs.controls[-1]
+        first_folder = folder_dialog.content.controls[1].controls[0]
+        first_folder.value = True
+        first_folder.on_change(SimpleNamespace(control=first_folder))
+        folder_dialog.actions[-1].on_click(None)
+        assert composite.folders == {'タイプA'}
+        await composite.choose_sheets()
+        sheet_dialog = page._dialogs.controls[-1]
+        sheet_column = sheet_dialog.content.controls[1].controls[0].controls[0]
+        assert [box.label for box in sheet_column.controls] == ['ASSY2', '架台', '補助']
+        for box in sheet_column.controls:
+            if box.label == '架台':
+                box.value = True
+                box.on_change(SimpleNamespace(control=box))
+        sheet_dialog.actions[-1].on_click(None)
+        assert composite.sheets == {'架台'}
+        assert normal.message.value == previous_message and not normal.busy()
+        assert composite.catalog is None
+        load_catalog.assert_not_called()
+    conditions_dialog.actions[-1].on_click(None)
+    live_database = composite.database
+    open_dialogs = [dialog for dialog in page._dialogs.controls if dialog.open]
+    try:
+        composite.database = destination/'missing_bom.sqlite'
+        await composite.choose_folders()
+        assert normal.message.value.startswith('構成部品表DBを読み込めません：')
+        assert [dialog for dialog in page._dialogs.controls if dialog.open] == open_dialogs
+        assert not normal.busy()
+        assert composite.folders == {'タイプA'} and composite.sheets == {'架台'}
+    finally:
+        composite.database = live_database
     composite.ids.value = '0001'
     composite.query.value = 'SS400'
     await composite.search()
+    assert isinstance(composite.catalog, composite_catalog.Catalog)
+    composite.clear_filter_choices()
     assert len(composite.results) == 1, scope['message'].value
     assert not composite.preview_panel.visible and not composite.preview_hint.visible
     assert composite.tabs.selected_index == 0
@@ -523,15 +570,16 @@ async def exercise(scope, destination):
         assert open_mock.call_args.args[0].endswith('.lnk')
     previous_message = normal.message.value
     composite.open_conditions()
-    await composite.choose_sheets()
+    with patch.object(composite_catalog, 'load_filter_choices', side_effect=AssertionError('catalog not reused')) as load_choices:
+        await composite.choose_sheets()
+        load_choices.assert_not_called()
     assert normal.message.value == previous_message
     chooser = scope['page'].pop_dialog()
     assert chooser.title.value.startswith('対象ASSY')
     assert scope['page'].pop_dialog().title.value == '条件設定'
     options = {f'ASSY{n:02d}' for n in range(52)}
-    with (patch.object(composite, 'ensure_catalog', new_callable=AsyncMock) as catalog,
+    with (patch.object(composite, 'catalog', SimpleNamespace(sheets=options)),
           patch.object(type(composite.page), 'show_dialog') as show_dialog):
-        catalog.return_value = SimpleNamespace(sheets=options)
         await composite.choose_sheets()
         listing = show_dialog.call_args.args[0].content.controls[1]
         assert [[len(column.controls) for column in row.controls] for row in listing.controls] == [[10]*5, [2, 0, 0, 0, 0]]
@@ -622,19 +670,32 @@ async def exercise(scope, destination):
     name = 'catalog-' + 'b'*32 + '.sqlite'
     published = publication/name
     published.write_bytes(composite.database.read_bytes())
+    with pdf_catalog.connect(published) as db, db:
+        db.execute('CREATE TABLE assy_aliases (original_name TEXT PRIMARY KEY, display_name TEXT NOT NULL)')
+        db.execute("INSERT INTO assy_aliases VALUES ('架台', '取得後の架台')")
+        db.execute("UPDATE workbooks SET folder='タイプC', path='タイプC/1002_製品.xlsx' WHERE id=2")
     pdf_catalog.save_json(publication/'latest.json', dict(file=name, sha256=pdf_catalog.digest(published),
         size=published.stat().st_size, updated=composite_catalog.metadata(published)['updated']))
     before_stock = deepcopy(composite.items)
+    composite.folders, composite.sheets = {'タイプA'}, {'架台'}
+    assert composite.catalog is not None
     composite.database = destination/'received-bom.sqlite'
     normal.publish_field.value = str(publication)
     await normal.sync_index()
     assert composite.database.exists() and composite.items == before_stock
     assert '取得失敗' not in composite.index_label.value and '失敗' in normal.index_label.value
     assert not composite.results
+    assert composite.catalog is None and composite.folders == {'タイプA'} and not composite.sheets
     normal.publish_field.value = ''
     assert not composite.normal.busy()
     with (patch.object(type(composite.page), 'show_dialog') as show_dialog,
           patch.object(type(composite.page), 'pop_dialog')):
+        await composite.choose_folders()
+        assert 'タイプC' in [box.label for box in show_dialog.call_args.args[0].content.controls[1].controls]
+        await composite.choose_sheets()
+        choices = show_dialog.call_args.args[0].content.controls[1].controls[0].controls[0].controls
+        assert {box.label for box in choices} == {'ASSY2', '補助', '取得後の架台'}
+        assert composite.catalog is None
         composite.show_stock()
         composite.clear_stock_button.on_click(None)
         dialog = show_dialog.call_args.args[0]
@@ -659,7 +720,8 @@ async def exercise(scope, destination):
     assert scope['reference_data'].texts[1].value == '原本直接参照'
     assert '取得' in composite.sync_status.value
     await serialized_row_lifecycle(destination)
-    return ['composite grouping and filters', 'nested filter dialogs, clear scope and five-column ASSY',
+    return ['composite grouping and filters', 'cold BOM pickers, apply, cancel and refreshed snapshot',
+            'nested filter dialogs, clear scope and five-column ASSY',
             'part stock persistence', 'multiple PDF links',
             'preview toggle', 'PDF candidate keyboard and mouse navigation', '1500 parts select all', 'source sheet dispatch',
             'row reuse on selection and preview toggle', 'keyboard navigation preserves selection',

@@ -1,5 +1,6 @@
 """Read App C snapshots without importing or modifying the running App C."""
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 import json
 import os
@@ -32,12 +33,16 @@ def pdf_keyword(value):
     return text.strip()
 
 
+def _read_metadata(db):
+    info = dict(db.execute('SELECT key,value FROM metadata'))
+    if info.get('version') != '2':
+        raise ValueError('未対応の構成部品表DBです')
+    return info
+
+
 def metadata(path):
     with connect(path, True) as db:
-        info = dict(db.execute('SELECT key,value FROM metadata'))
-        if info.get('version') != '2':
-            raise ValueError('未対応の構成部品表DBです')
-        return info
+        return _read_metadata(db)
 
 
 def read_assy_aliases(db):
@@ -57,6 +62,27 @@ def load_assy_aliases(database):
         return {}
     with connect(database, True) as db:
         return read_assy_aliases(db)
+
+
+@dataclass(frozen=True)
+class FilterChoices:
+    folders: set[str]
+    sheets: set[str]
+    assy_aliases: dict[str, str]
+
+
+def load_filter_choices(database):
+    with connect(database, True) as db:
+        _read_metadata(db)
+        aliases = read_assy_aliases(db)
+        # As with Catalog, include sheets that have any imported part row.
+        # The part eligibility rules are applied during search.
+        rows = list(db.execute('''
+            SELECT DISTINCT w.folder, s.name
+            FROM sheets s JOIN workbooks w ON w.id=s.workbook_id
+            WHERE s.id IN (SELECT DISTINCT sheet_id FROM parts)'''))
+    return FilterChoices({folder for folder, _ in rows},
+                         {aliases.get(sheet, sheet) for _, sheet in rows}, aliases)
 
 
 def validate(path):

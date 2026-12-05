@@ -148,6 +148,46 @@ class CompositeTests(unittest.TestCase):
         self.assertTrue(model.search(contains='ASSY2'))
         self.assertEqual({row['sheet'] for row in model.search_sheets(sheets=['台枠'])}, {'架台', 'ASSY2'})
 
+    def test_filter_choices_match_catalog_with_and_without_aliases(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany('INSERT INTO workbooks VALUES (?,?,?,?,?,?)', [
+                (5, '直下.xlsx', '', '直下.xlsx', 0, 0),
+                (6, '空/空.xlsx', '空', '空.xlsx', 0, 0),
+            ])
+            db.executemany('INSERT INTO sheets VALUES (?,?,?,?,?)', [
+                (5, 5, '抽出対象外のみ', 0, 1), (6, 6, '明細なし', 0, 1),
+            ])
+            db.execute("INSERT INTO parts VALUES (99,5,2,'','','番号なし','1','','','','')")
+        for aliases in ({}, {'架台': '台枠', 'ASSY2': '台枠', '台枠': '未使用'}):
+            if aliases:
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.execute('CREATE TABLE assy_aliases(original_name TEXT, display_name TEXT)')
+                    db.executemany('INSERT INTO assy_aliases VALUES (?,?)', aliases.items())
+            original = self.database.read_bytes()
+            choices = catalog.load_filter_choices(self.database)
+            model = catalog.Catalog(self.database)
+            self.assertEqual(sorted(choices.folders), model.folders)
+            self.assertEqual(sorted(choices.sheets), model.sheets)
+            self.assertEqual(choices.assy_aliases, aliases)
+            self.assertEqual(choices.folders, {'', 'タイプA', 'タイプB'})
+            self.assertIn('抽出対象外のみ', choices.sheets)
+            self.assertNotIn('明細なし', choices.sheets)
+            self.assertEqual(self.database.read_bytes(), original)
+
+    def test_filter_choices_reject_unsupported_or_invalid_snapshot(self):
+        with self.assertRaises(sqlite3.Error):
+            catalog.load_filter_choices(self.root/'missing.sqlite')
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE metadata SET value='0' WHERE key='version'")
+        with self.assertRaisesRegex(ValueError, '未対応'):
+            catalog.load_filter_choices(self.database)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE metadata SET value='2' WHERE key='version'")
+            db.executescript("CREATE TABLE assy_aliases(original_name TEXT, display_name TEXT);"
+                             "INSERT INTO assy_aliases VALUES ('架台','');")
+        with self.assertRaisesRegex(ValueError, 'ASSY名対応表'):
+            catalog.load_filter_choices(self.database)
+
     def test_sync_keeps_previous_on_failure(self):
         folder = self.root/'publish'
         folder.mkdir()
