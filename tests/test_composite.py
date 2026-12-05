@@ -15,6 +15,7 @@ import composite_catalog as catalog
 import composite_stock as stock
 from composite_export import export_parts
 from composite_fixture import create
+from normal_search import SearchLimitExceeded
 import pdf_catalog
 from openpyxl import load_workbook
 
@@ -34,6 +35,69 @@ class CompositeTests(unittest.TestCase):
         self.database = self.root/'bom.sqlite'
         create(self.database, self.root/'books')
         self.catalog = catalog.Catalog(self.database)
+
+    def test_pdf_filename_and_bom_text_union_in_part_and_sheet_search(self):
+        fixture = (
+            (1, 'H8246103-A', '', '作図 照合', '1'),
+            (2, 'G0000100-3', 'U８７６５４３２１', '別製品', '1'),
+            (3, '', '↑', '継承PG', '1'),
+            (4, 'X5555555', '', '数量ゼロ', '0'),
+            (5, 'H01234567', '', '先頭ゼロ', '1'),
+            (6, 'H12345678', '', '9桁の一部', '1'),
+            (7, 'H18246103', '', '8桁の一部', '1'),
+            (8, 'X5555555', '', '除外明細', '1'),
+            (9, 'T6006226', '', '作図 照合', '1'),
+            (10, 'X2345678', '', '除外PDFのみ', '1'),
+            (12, 'P900', '', '9999999 は品名だけ', '1'),
+        )
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany('UPDATE parts SET number=?,pg=?,name=?,quantity=?,search_text=? WHERE id=?',
+                           [(number, pg, name, qty, catalog.normalized('\0'.join((number, pg, name))), key)
+                            for key, number, pg, name, qty in fixture])
+        model = catalog.Catalog(self.database)
+        seed = self.root/'作図 照合【８２４６１０３】87654321-87654321.pdf'
+        both = self.root/'作図 照合8246103-A.pdf'
+        legacy = self.root/'8246103-A 既存候補.pdf'
+        paths = [seed, both, legacy, self.root/'8246103-A NG.pdf', self.root/'T6006226 NG.pdf',
+                 self.root/'作図 照合NG【2345678】.pdf',
+                 self.root/'作図 照合-01234567-123456789-5555555-9999999.pdf',
+                 self.root/'作図-18246103.pdf', self.root/'照合-18246103.pdf']
+        query = dict(contains='"作図 照合"', excludes='ＮＧ 除外明細')
+        candidates, numbers = catalog.prepare_pdf_search(paths, **query)
+        self.assertEqual(numbers['87654321'], [str(seed)])
+        self.assertNotIn('12345678', numbers)
+        self.assertNotIn('2345678', numbers)
+        conditions = dict(query, pdfs_by_number=numbers)
+        groups = catalog.attach_pdfs(model.search(**conditions), candidates)
+        by_number = {g['identifier']: g for g in groups}
+        self.assertEqual(set(by_number), {'H8246103-A', 'G0000100-3', 'U８７６５４３２１', 'H01234567', 'T6006226'})
+        self.assertEqual(by_number['H8246103-A']['pdfs'], list(map(str, (both, legacy, seed))))
+        self.assertEqual(by_number['G0000100-3']['pdfs'], [str(seed)])
+        self.assertEqual(by_number['U８７６５４３２１']['pdfs'], [str(seed)])
+        self.assertEqual(by_number['T6006226']['pdf_status'], '未検出')
+        self.assertEqual(by_number['T6006226']['pdfs'], [])
+        self.assertEqual({r['product_id']: r['hits'] for r in model.search_sheets(**conditions)},
+                         {'0001': 3, '1002': 1, '1003': 1})
+
+        extra = dict(folders={'タイプA'}, sheets={'架台'}, start='2026-11-11', end='2026-11-11',
+                     ids='0001, 1002', vehicles={'0001', '1003'})
+        for search, count in ((model.search, 3), (model.search_sheets, 1)):
+            self.assertEqual(len(search(**conditions, **extra)), count)
+            for field, value in dict(folders={'タイプB'}, sheets={'ASSY2'}, start='2026-11-12', end='2026-11-10',
+                                     ids='1002', vehicles={'1002'}).items():
+                mismatch = dict(extra, **{field: value})
+                if field == 'start':
+                    mismatch.pop('end')
+                if field == 'end':
+                    mismatch.pop('start')
+                self.assertEqual(search(**conditions, **mismatch), [])
+            with self.assertRaises(SearchLimitExceeded):
+                search(**conditions, max_results=2)
+
+        _, slash_matches = catalog.prepare_pdf_search([seed], contains='作図 照合/８７６５４３２１')
+        self.assertEqual(slash_matches['87654321'], [str(seed)])
+        _, no_terms = catalog.prepare_pdf_search(paths, excludes='ＮＧ')
+        self.assertFalse(no_terms)
 
     def test_row_filters_and_representative(self):
         all_groups = self.catalog.search()

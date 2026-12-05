@@ -386,29 +386,38 @@ class CompositeMode(CompositeRows):
                 selected = {field: set(values) for field, values in self.specification.selected.items()}
                 conditions['vehicles'] = await asyncio.to_thread(
                     specification_catalog.matching_vehicles, self.specification_database, selected)
+            def run(report):
+                paths, pdfs_by_number = None, None
+                warning = ''
+                if not sheet_search or conditions['contains'].strip():
+                    report(('PDF索引を読み込んでいます…', None))
+                    try:
+                        _, paths = pdf_catalog.snapshot_paths(self.normal.index_database)
+                    except Exception as exc:
+                        warning = f'PDF索引を利用できません：{exc}'
+                    else:
+                        paths, pdfs_by_number = catalog.prepare_pdf_search(
+                            paths, contains=conditions['contains'], excludes=conditions['excludes'], progress=report)
+                if sheet_search:
+                    rows = model.search_sheets(**conditions, pdfs_by_number=pdfs_by_number,
+                                               progress=report, max_results=SHEET_RESULT_LIMIT)
+                else:
+                    rows = model.search(**conditions, pdfs_by_number=pdfs_by_number,
+                                        progress=report, max_results=PART_RESULT_LIMIT)
+                    if paths is not None:
+                        catalog.attach_pdfs(rows, paths, progress=report)
+                return rows, f' / {warning}' if warning else ''
+
+            rows, warning = await self.run_search_worker(run)
             if sheet_search:
-                rows = await self.run_search_worker(lambda report: model.search_sheets(
-                    **conditions, progress=report, max_results=SHEET_RESULT_LIMIT))
                 self.sheet_stock.replace_results(rows)
                 self.show_sheets(False)
-                self.message(f'検索結果：{len(rows)}シート')
+                self.message(f'検索結果：{len(rows)}シート{warning}')
                 return
-            def run(report):
-                groups = model.search(**conditions, progress=report, max_results=PART_RESULT_LIMIT)
-                report(('PDF索引を読み込んでいます…', None))
-                warning = ''
-                try:
-                    _, paths = pdf_catalog.snapshot_paths(self.normal.index_database)
-                except Exception as exc:
-                    warning = f'PDF索引を利用できません：{exc}'
-                else:
-                    catalog.attach_pdfs(groups, paths, progress=report)
-                return groups, warning
-            groups, warning = await self.run_search_worker(run)
             self.message('検索結果を表示しています…')
-            self.replace_results(groups)
+            self.replace_results(rows)
             list_replaced = True
-            self.message(f'検索結果：{len(self.results)}部品' + (f' / {warning}' if warning else ''))
+            self.message(f'検索結果：{len(self.results)}部品{warning}')
         except SearchLimitExceeded as exc:
             if sheet_search:
                 self.sheet_stock.replace_results([])

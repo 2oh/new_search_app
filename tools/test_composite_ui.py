@@ -755,6 +755,34 @@ async def exercise(scope, destination):
         composite.clear_stock_button.on_click(None)
         await show_dialog.call_args.args[0].actions[-1].on_click(None)
         assert not composite.items and composite.clear_stock_button.disabled
+
+    from tools.composite_demo import prepare
+    lookup_demo = prepare(destination/'pdf-lookup-demo')
+    composite.database = lookup_demo/'bom.sqlite'
+    normal.index_database = lookup_demo/'pdf.sqlite'
+    composite.catalog = None
+    composite.clear_conditions()
+    composite.show_results()
+    composite.query.value = '作図照合サンプル'
+    await composite.search()
+    group, = composite.results
+    assert group['identifier'] == 'U8246103-A'
+    assert [Path(path).name for path in group['pdfs']] == ['作図照合サンプル【８２４６１０３】.pdf']
+    assert [(o['product_id'], o['sheet']) for o in group['occurrences']] == [('2001', '架台')]
+    composite.show_sheets(False)
+    await composite.search()
+    result, = composite.sheet_stock.results
+    assert (result['product_id'], result['sheet'], result['hits']) == ('2001', '架台', 1)
+    composite.exclude.value = '作図照合サンプル'
+    await composite.search()
+    assert not composite.sheet_stock.results
+    composite.show_results()
+    composite.query.value = 'U8246103-A'
+    normal.index_database = lookup_demo/'missing-pdf.sqlite'
+    await composite.search()
+    assert len(composite.results) == 1 and not composite.results[0]['pdfs']
+    assert 'PDF索引を利用できません' in normal.message.value
+
     scope['mode_dropdown'].value = '構成部品表'
     scope['on_mode_change'](None)
     assert scope['result_area'].visible and not composite.view.visible
@@ -764,6 +792,7 @@ async def exercise(scope, destination):
     await serialized_row_lifecycle(destination)
     return ['composite grouping and filters', 'cold BOM pickers, apply, cancel and refreshed snapshot',
             'nested filter dialogs, clear scope and five-column ASSY',
+            'PDF filename joins to real BOM part and sheet results', 'missing PDF index keeps BOM matches',
             'part stock persistence', 'multiple PDF links',
             'preview toggle', 'PDF candidate keyboard and mouse navigation', '1500 parts select all', 'source sheet dispatch',
             'row reuse on selection and preview toggle', 'keyboard navigation preserves selection',

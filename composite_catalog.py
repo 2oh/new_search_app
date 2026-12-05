@@ -10,9 +10,12 @@ import shutil
 import unicodedata
 import uuid
 
-from normal_search import SearchLimitExceeded, parse_search_query
-from part_rules import DEFAULT_RULES, compact_material, display_material, eligible, fullwidth_part_name, part_key
+from normal_search import SearchLimitExceeded, parse_search_query, path_key
+from part_rules import DEFAULT_RULES, FULLWIDTH_ALNUM, compact_material, display_material, eligible, fullwidth_part_name, part_key
 from pdf_catalog import connect, digest, operation_lock
+
+
+DRAWING_NUMBER = re.compile(r'(?<!\d)[0-9]{7,8}(?!\d)')
 
 
 def normalized(value):
@@ -38,6 +41,32 @@ def pdf_keyword(value):
     for pattern in ('R/L', 'L/R', 'A/B', '/'):
         text = text.split(pattern, 1)[0]
     return text.strip()
+
+
+def drawing_numbers(value):
+    return DRAWING_NUMBER.findall(value.translate(FULLWIDTH_ALNUM))
+
+
+def prepare_pdf_search(paths, *, contains='', excludes='', progress=None):
+    """Collect PDF candidates and index query matches by drawing number."""
+    includes, excludes = parse_search_query(contains), parse_search_query(excludes)
+    if not includes and not excludes:
+        return paths, {}
+    candidates = []
+    pdfs_by_number = defaultdict(list)
+    total = len(paths)
+    for index, path in enumerate(paths, 1):
+        if progress and (index == 1 or index % 500 == 0 or index == total):
+            progress((f'PDFファイル名の検索：{index}/{total}件', index / total))
+        stem = Path(path).stem
+        text = normalized(stem)
+        if any(word in text for word in excludes):
+            continue
+        candidates.append(path)
+        if includes and all(word in text for word in includes):
+            for number in dict.fromkeys(drawing_numbers(stem)):
+                pdfs_by_number[number].append(str(path))
+    return candidates, pdfs_by_number
 
 
 def _read_metadata(db):
@@ -168,6 +197,7 @@ class Catalog:
             elif pg and pg.lower() not in ('nan', 'none'):
                 last_pg = pg
             number = str(row['number'] or '').strip()
+            row['resolved_pg'] = pg
             identifier = number if pdf_keyword(number) else pg
             if identifier.lower() in ('nan', 'none'):
                 identifier = ''
@@ -200,7 +230,7 @@ class Catalog:
         self.sheets = sorted({r['assy'] for r in self.rows})
 
     def matching_rows(self, *, contains='', excludes='', folders=(), sheets=(), ids='', start='', end='', vehicles=None,
-                      progress=None, progress_label='明細検索・部品集約'):
+                      pdfs_by_number=None, progress=None, progress_label='明細検索・部品集約'):
         includes, excludes = parse_search_query(contains), parse_search_query(excludes)
         ids = set(filter(None, re.split(r'[\s,、]+', ids.strip())))
         if any(not re.fullmatch('[0-9]{4}', value) for value in ids):
@@ -225,14 +255,21 @@ class Catalog:
             if begin is not None and row['mtime'] < begin or finish is not None and row['mtime'] >= finish:
                 continue
             text = row['search_text']
-            if not all(word in text for word in includes) or any(word in text for word in excludes):
+            if any(word in text for word in excludes):
                 continue
-            yield row
+            numbers = ()
+            if pdfs_by_number:
+                numbers = tuple(number for number in (
+                    drawing_numbers(str(row['number'] or '')) + drawing_numbers(row['resolved_pg'])
+                ) if number in pdfs_by_number)
+            if numbers or all(word in text for word in includes):
+                yield row, numbers
 
-    def search(self, *, progress=None, max_results=None, **conditions):
+    def search(self, *, progress=None, max_results=None, pdfs_by_number=None, **conditions):
         groups = {}
+        group_numbers = defaultdict(dict)
         seen_occurrences = set()
-        for row in self.matching_rows(progress=progress, **conditions):
+        for row, numbers in self.matching_rows(progress=progress, pdfs_by_number=pdfs_by_number, **conditions):
             key = row['key']
             if key not in groups:
                 if max_results is not None and len(groups) >= max_results:
@@ -246,11 +283,15 @@ class Catalog:
             if identity not in seen_occurrences:
                 seen_occurrences.add(identity)
                 groups[key]['occurrences'].append(occurrence)
+            for number in numbers:
+                group_numbers[key][number] = None
+        for key, numbers in group_numbers.items():
+            groups[key]['pdfs'] = list(dict.fromkeys(path for number in numbers for path in pdfs_by_number[number]))
         return sorted(groups.values(), key=lambda item: (item['identifier'], item['material'], item['key']))
 
     def search_sheets(self, *, progress=None, max_results=None, **conditions):
         groups = {}
-        for row in self.matching_rows(progress=progress, progress_label='明細検索・シート集約', **conditions):
+        for row, _ in self.matching_rows(progress=progress, progress_label='明細検索・シート集約', **conditions):
             key = row['sheet_id']
             if key not in groups:
                 if max_results is not None and len(groups) >= max_results:
@@ -273,6 +314,9 @@ def attach_pdfs(groups, paths, progress=None):
         key = norm(group['keyword'])
         if key not in cache:
             cache[key] = [path for path, name in index if key and key in name]
-        group['pdfs'] = list(cache[key])
+        candidates = {}
+        for path in (*cache[key], *group['pdfs']):
+            candidates.setdefault(path_key(path), path)
+        group['pdfs'] = list(candidates.values())
         group['pdf_status'] = f"{len(group['pdfs'])}件" if group['pdfs'] else '未検出'
     return groups

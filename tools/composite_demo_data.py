@@ -31,7 +31,8 @@ def expand_demo(database, root, pdf_root):
                 for col, width in [('A',16),('B',16),('C',28),('D',22),('E',10)]:
                     ws.column_dimensions[col].width = width
                 db.execute('INSERT INTO sheets VALUES(?,?,?,?,?)',(sid,wid,sheet,section,1))
-                for offset in range(30):
+                row_count = 31 if product == 0 and section == 0 else 30
+                for offset in range(row_count):
                     part = (product*13+section*30+offset) % 18
                     number, pg = '', f'U{700000+part}'
                     name = names[part % len(names)] + f' {part:03d}'
@@ -45,6 +46,8 @@ def expand_demo(database, root, pdf_root):
                         pg = '160001'
                     elif offset == 29:
                         pg = ''
+                    elif offset == 30:
+                        number, pg, name, material = 'U8246103-A', '', '位置決め板', 'SS400 t4.5'
                     ws.append([number,pg,name,material,int(qty)])
                     if color:
                         ws.cell(offset+2,5).fill = PatternFill('solid',fgColor=color)
@@ -74,4 +77,9 @@ def expand_demo(database, root, pdf_root):
                         page.draw_circle((x,y),14,color=(0,0,0),width=2)
                 page.insert_text((50,520),'Synthetic test data only. Not a production drawing.',fontsize=14)
                 doc.save(folder/f'{700000+part}_候補{variant+1}.pdf')
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((50, 55), 'SAMPLE DRAWING - 8246103', fontsize=22)
+        page.draw_rect(fitz.Rect(160, 150, 420, 310), width=2)
+        doc.save(pdf_root/'作図照合サンプル【８２４６１０３】.pdf')
 

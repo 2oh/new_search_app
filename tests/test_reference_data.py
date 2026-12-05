@@ -46,7 +46,7 @@ class ReferenceTests(unittest.IsolatedAsyncioTestCase):
             assert checker.inspect(publication, local, 'pdf')['state'] == 'pending'
             assert local.read_bytes() == before
             assert checker.inspect(root/'offline', local, 'pdf')['state'] == 'unknown'
-            assert checker.inspect(root/'offline', local, 'pdf')['count'] == 21
+            assert checker.inspect(root/'offline', local, 'pdf')['count'] == 22
             second = select_demo(root,new=True)
             assert second != first and stock.read_text() == 'preserve me'
             assert select_demo(root) == second
