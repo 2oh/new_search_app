@@ -684,7 +684,7 @@ async def exercise(scope, destination):
     await composite.activate_row('1499',scroll=True)
     composite.list.scroll_to.assert_awaited()
     assert row_ids == [id(row) for row in composite.list.controls]
-    composite.toggle_preview()
+    await composite.toggle_preview()
     assert composite.active_key is None and not composite.preview_hint.visible
     assert all(row.bgcolor is None for row in composite.list.controls)
     await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
@@ -698,7 +698,7 @@ async def exercise(scope, destination):
     with patch.object(normal, 'make_preview', side_effect=delayed):
         pending = asyncio.create_task(composite.show_candidates(composite.results[0]))
         assert await asyncio.to_thread(started.wait, 5)
-        composite.toggle_preview()
+        await composite.toggle_preview()
         finish.set()
         await pending
         assert not composite.preview_panel.visible and not composite.image.visible
@@ -821,9 +821,9 @@ async def serialized_row_lifecycle(destination):
             mode.expand_row('0')
             session.patch_control(mode.list)
             assert all(not hasattr(c['assy'], '_frozen') for c in mode.row_cache.values())
-            mode.toggle_preview()
+            await mode.toggle_preview()
             session.patch_control(mode.list)
-            mode.toggle_preview()
+            await mode.toggle_preview()
             session.patch_control(mode.list)
             assert mode.active_key is None
         mode.folders = {'A', 'B'}

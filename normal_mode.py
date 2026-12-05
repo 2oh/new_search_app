@@ -723,7 +723,7 @@ class NormalMode(NormalPreview):
                 self.preview_pending = None
                 try:
                     preview = await asyncio.to_thread(self.make_preview, path)
-                    if generation == self.preview_generation and self.view.visible:
+                    if generation == self.preview_generation and self.view.visible and self.preview_panel.visible:
                         self.image.src = preview
                         self.image.visible = True
                         self.preview_label.value = Path(path).name
@@ -731,7 +731,8 @@ class NormalMode(NormalPreview):
                     if generation == self.preview_generation:
                         self.preview_label.value = f'プレビューできません：{exc}'
                         self.image.visible = False
-                self.page.update()
+                if generation == self.preview_generation and self.view.visible and self.preview_panel.visible:
+                    self.page.update(self.preview_panel)
         finally:
             self.preview_running = False
 

@@ -19,7 +19,7 @@ from part_rules import DEFAULT_RULES
 from update_age import format_updated
 from composite_rows import CompositeRows
 from normal_search import SearchLimitExceeded
-from preview_layout import HINT_HEIGHT, TOOLBAR_HEIGHT
+from preview_layout import HINT_HEIGHT, TOOLBAR_HEIGHT, PreviewOpening
 from sheet_stock_view import SheetStockView
 from stock_delete_dialog import confirm_stock_removal
 
@@ -70,6 +70,7 @@ class CompositeMode(CompositeRows):
         self.sheet_stock = SheetStockView(self, self.stock_path.with_name('sheet_stock.json'),
             button_style=button_style, selection_style=selection_style)
         self.preview_generation = 0
+        self.preview_opening = PreviewOpening(page)
         self.preview_group = None
         self.preview_lock = asyncio.Lock()
         self.candidate_index = None
@@ -199,7 +200,7 @@ class CompositeMode(CompositeRows):
         return ''
 
     def activate(self, active):
-        if not active and self.preview_panel.visible:
+        if not active and (self.preview_panel.visible or self.preview_opening.button is not None):
             self.close_preview()
             self.resize_rows()
         self.view.visible = active
@@ -624,6 +625,7 @@ class CompositeMode(CompositeRows):
         self.update_clear_stock_action()
 
     def close_preview(self):
+        self.preview_opening.finish()
         self.key_repeat.stop()
         self.set_preview_visibility(False)
         self.preview_button.content = SHOW_PDF_PREVIEW
@@ -631,21 +633,38 @@ class CompositeMode(CompositeRows):
         self.clear_preview()
         self.set_active_row(None)
 
-    def toggle_preview(self, event=None):
-        if self.normal.busy():
+    async def toggle_preview(self, event=None):
+        if self.preview_opening.button is not None or self.normal.busy():
             return
-        if not self.preview_panel.visible:
+        if self.preview_panel.visible:
+            self.close_preview()
+            self.resize_rows()
+            self.page.update()
+            self.page.run_task(self.focus_navigation)
+            return
+        request = self.preview_opening.start(self.preview_button)
+        try:
+            if not await self.preview_opening.ready(request):
+                return
+            if self.normal.busy() or not self.view.visible:
+                self.preview_opening.finish()
+                self.page.update()
+                return
+            self.preview_opening.finish()
             self.set_preview_visibility(True)
             self.preview_button.content = HIDE_PDF_PREVIEW
-        else:
+            self.preview_hint.visible = True
+            self.resize_rows()
+        except asyncio.CancelledError:
+            if self.preview_opening.finish(request):
+                self.page.update()
+            raise
+        except Exception as exc:
             self.close_preview()
-        self.preview_hint.visible = self.preview_panel.visible
-        self.resize_rows()
+            self.message(f'プレビューを開けません：{exc}')
+            return
         self.page.update()
-        if self.preview_panel.visible:
-            self.page.run_task(self.open_preview, self.preview_generation)
-        else:
-            self.page.run_task(self.focus_navigation)
+        self.page.run_task(self.open_preview, self.preview_generation)
 
     async def open_preview(self, generation):
         if generation != self.preview_generation or not self.preview_panel.visible or not self.view.visible:
@@ -760,7 +779,8 @@ class CompositeMode(CompositeRows):
         self.preview_generation += 1
         generation = self.preview_generation
         self.image.visible = False
-        self.preview_label.visible = False
+        self.preview_label.value = f'読込中：{Path(path).name}'
+        self.preview_label.visible = True
         self.page.update()
         try:
             async with self.preview_lock:
@@ -770,11 +790,13 @@ class CompositeMode(CompositeRows):
             if generation == self.preview_generation and self.preview_panel.visible and self.view.visible:
                 self.image.src = source
                 self.image.visible = True
+                self.preview_label.visible = False
         except Exception as exc:
             if generation == self.preview_generation:
                 self.preview_label.value = f'プレビューできません：{exc}'
                 self.preview_label.visible = True
-        self.page.update()
+        if generation == self.preview_generation and self.preview_panel.visible and self.view.visible:
+            self.page.update(self.preview_panel)
 
     async def open_occurrence(self, occurrence):
         if self.normal.busy():

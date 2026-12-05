@@ -1,4 +1,5 @@
 """Keyboard and list state for the PDF filename mode's preview pane."""
+import asyncio
 from datetime import datetime
 import inspect
 from pathlib import Path
@@ -6,7 +7,7 @@ from pathlib import Path
 import flet as ft
 from normal_search import path_key
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
-from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT as ROW_HEIGHT
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT as ROW_HEIGHT, PreviewOpening
 
 
 HEADING_HEIGHT = 48
@@ -31,6 +32,7 @@ class NormalPreview:
         self.preview_offset = 0
         self.preview_viewport = None
         self.preview_focused = False
+        self.preview_opening = PreviewOpening(self.page)
         self.key_repeat = VerticalKeyRepeat(self.page, self.can_navigate, self.move_preview)
         self.preview_target = ft.TextField(width=1, height=1, read_only=True,
             ignore_up_down_keys=True, opacity=0, visible=False, border=ft.InputBorder.NONE,
@@ -58,6 +60,10 @@ class NormalPreview:
         previous = self.page.on_keyboard_event
 
         async def route(event):
+            if event.key == 'Escape' and self.preview_opening.button is not None:
+                self.close_preview()
+                self.page.update()
+                return
             if not self.can_navigate():
                 if event.key == 'Escape' and self.view.visible and self.folder_filter.is_open:
                     self.dismiss_folder_filter()
@@ -173,11 +179,14 @@ class NormalPreview:
         self.set_preview_layout()
 
     async def toggle_preview(self, event=None):
-        if self.busy() or self.pending_selection:
+        if self.preview_opening.button is not None or self.busy() or self.pending_selection:
             return
         if self.preview_panel.visible:
-            self.close_preview()
-            self.page.update()
+            if event is None or event.control is self.preview_close_button:
+                self.close_preview()
+                self.page.update()
+            return
+        if event is not None and event.control is self.preview_close_button:
             return
         self.preview_stock = self.tabs.selected_index == 1
         items = self.items if self.preview_stock else self.results
@@ -185,7 +194,25 @@ class NormalPreview:
             self.report_error('プレビューするPDFがありません')
             return
         self.close_folder_filter()
-        self.build_preview_rows(items)
+        button = self.stack_preview_button if self.preview_stock else self.preview_button
+        request = self.preview_opening.start(button)
+        try:
+            if not await self.preview_opening.ready(request):
+                return
+            if self.busy() or self.pending_selection:
+                self.preview_opening.finish()
+                self.page.update()
+                return
+            self.build_preview_rows(items)
+        except asyncio.CancelledError:
+            if self.preview_opening.finish(request):
+                self.page.update()
+            raise
+        except Exception as exc:
+            self.preview_opening.finish()
+            self.report_error(f'プレビューを開けません：{exc}')
+            return
+        self.preview_opening.finish()
         self.preview_panel.visible = self.preview_hint.visible = True
         self.preview_divider.set_visible(True)
         self.preview_target.visible = True
@@ -203,6 +230,7 @@ class NormalPreview:
         await self.focus_preview()
 
     def close_preview(self):
+        self.preview_opening.finish()
         if not self.preview_panel.visible:
             return
         self.key_repeat.stop()

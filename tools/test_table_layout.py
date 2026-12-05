@@ -16,13 +16,15 @@ from test_ui_state import load
 
 async def run(root):
     app = load('layout_app', root / 'main.py')
+    from preview_layout import PREPARING_PREVIEW
     helper = load('layout_helper', root / 'tools/frozen_selftest.py')
     encode = configure_encode_object_for_msgpack(BaseControl)
+    packets = []
 
     class PackedConnection(helper.MemoryConnection):
         def send_message(self, message):
             # Serialization records the previous control tree for real incremental updates.
-            msgpack.packb([message.action, message.body], default=encode, use_bin_type=True)
+            packets.append(msgpack.packb([message.action, message.body], default=encode, use_bin_type=True))
 
     with tempfile.TemporaryDirectory(prefix='table-layout-') as temp:
         cwd = Path.cwd()
@@ -119,7 +121,21 @@ async def run(root):
             assert export_group.controls == [scope['pdf_action_state']['export_button'], scope['result_csv_checkbox']]
             preview.key_target.focus = AsyncMock()
             preview.list.scroll_to = AsyncMock()
-            await preview.button.on_click(None)
+            packets.clear()
+            with patch.object(preview, 'prepare_rows', wraps=preview.prepare_rows) as prepare_rows:
+                opening = asyncio.create_task(preview.button.on_click(None))
+                await asyncio.sleep(0)
+                assert preview.button.disabled and preview.button.content == PREPARING_PREVIEW
+                assert PREPARING_PREVIEW.encode() in packets[0]
+                assert len(packets[0]) < 256
+                prepare_rows.assert_not_called()
+                await preview.button.on_click(None)
+                await opening
+                prepare_rows.assert_called_once()
+            first_payload = max(map(len, packets))
+            reopen_payloads = []
+            assert '長い部品名称'.encode() in b''.join(packets)
+            assert not preview.button.disabled
             assert preview.panel.visible and not scope['table_area'].visible
             assert app.PDF_PREVIEW_DPI == 180
             assert preview.list.item_extent == table.data_row_height
@@ -208,20 +224,40 @@ async def run(root):
             assert scope['output_checkboxes'][key] is output_checkbox
             with patch.object(preview, 'prepare_rows', wraps=preview.prepare_rows) as prepare_rows:
                 for _ in range(5):
+                    packets.clear()
                     await preview.button.on_click(None)
                     assert preview.index == eligible[0]
                     assert all(row is cached for row, cached in zip(preview.list.controls, preview_rows, strict=True))
+                    assert PREPARING_PREVIEW.encode() in packets[0]
+                    assert '長い部品名称'.encode() not in b''.join(packets)
+                    assert max(map(len, packets)) < first_payload / 10
+                    reopen_payloads.append(max(map(len, packets)))
                     assert preview.checkboxes[eligible[1]][1].value == bool(expected.loc[key])
                     await preview.close_button.on_click(None)
                     assert not preview.panel.visible
+                    assert preview.listing.is_isolated() and tuple(preview.list.controls) == preview_rows
                 prepare_rows.assert_not_called()
+            packets.clear()
+            with patch.object(preview, 'prepare_rows', side_effect=AssertionError('cancelled request prepared rows')):
+                opening = asyncio.create_task(preview.button.on_click(None))
+                await asyncio.sleep(0)
+                await page.on_keyboard_event(SimpleNamespace(key='Escape'))
+                await opening
+            assert not preview.panel.visible and not preview.button.disabled
+            assert preview.button.content == 'PDFプレビューを表示'
             box = scope['output_checkboxes'][0]
             box.value = False
             box.on_change(SimpleNamespace(control=box))
             assert not bool(current().at[0, '出力対象'])
             assert preview.source is None
+            with patch.object(preview, 'prepare_rows', side_effect=ValueError('fixture')):
+                await preview.button.on_click(None)
+            assert not preview.panel.visible and not preview.button.disabled
+            assert 'fixture' in scope['message'].value
+            packets.clear()
             await preview.button.on_click(None)
             assert preview.source is current() and preview.list.controls[0] is not preview_rows[0]
+            assert '長い部品名称'.encode() in b''.join(packets)
             candidate_button = preview.list.controls[candidate_key].content.controls[-4].content
             assert candidate_button.content == '選択'
             candidate_button.on_click(None)
@@ -263,6 +299,42 @@ async def run(root):
             assert table.min_width == 240 and scope['table_area'].expand
             assert not scope['bom_preview'].panel.visible
             assert preview.source is None and not preview.list.controls
+            assert not preview.listing.visible
+            normal = scope['normal_mode']
+            normal.query.focus = AsyncMock()
+            for first_mode, second_mode, mode, button_name, prepare_name in (
+                ('PDFファイル名', '複合', normal, 'preview_button', 'build_preview_rows'),
+                ('複合', '構成部品表', scope['composite_mode'], 'preview_button', 'resize_rows'),
+            ):
+                scope['mode_dropdown'].value = first_mode
+                scope['on_mode_change'](None)
+                if first_mode == 'PDFファイル名':
+                    mode.results = [dict(path=str(pdfs[0]), modified=None, available=True)]
+                    mode.render()
+                    page.update()
+                button = getattr(mode, button_name)
+                packets.clear()
+                with patch.object(mode, prepare_name, wraps=getattr(mode, prepare_name)) as prepare:
+                    opening = asyncio.create_task(button.on_click(None))
+                    await asyncio.sleep(0)
+                    assert button.disabled and button.content == PREPARING_PREVIEW
+                    assert PREPARING_PREVIEW.encode() in packets[0] and len(packets[0]) < 256
+                    prepare.assert_not_called()
+                    await button.on_click(None)
+                    await page.on_keyboard_event(SimpleNamespace(key='Escape'))
+                    await opening
+                    prepare.assert_not_called()
+                    assert not mode.preview_panel.visible and not button.disabled
+                opening = asyncio.create_task(button.on_click(None))
+                await asyncio.sleep(0)
+                scope['mode_dropdown'].value = second_mode
+                scope['on_mode_change'](None)
+                await opening
+                assert not mode.preview_panel.visible and not button.disabled
+                assert button.content == 'PDFプレビューを表示'
+            print(f'PASS: largest BOM patch ({len(df)} rows) first {first_payload:,} bytes, '
+                  f'unchanged reopen {min(reopen_payloads):,}-{max(reopen_payloads):,} bytes')
+            print('PASS: early feedback, duplicate clicks, Escape, errors and mode changes')
             print('PASS: BOM columns, candidate selection in PDF preview, navigation, Enter, Esc, selection persistence and reset')
         finally:
             sys.setprofile(profile)

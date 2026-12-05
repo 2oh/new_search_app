@@ -1,5 +1,7 @@
 """Shared dimensions and drag handling for PDF previews."""
 
+import asyncio
+
 import flet as ft
 
 TOOLBAR_HEIGHT = 36
@@ -7,6 +9,42 @@ TOOLBAR_SPACING = 4
 HINT_HEIGHT = 20
 BUTTON_GAP = 14
 RESULT_ROW_HEIGHT = 72
+PREPARING_PREVIEW = 'プレビューを準備中…'
+
+
+class PreviewOpening:
+    """Send a small button patch before preparing or laying out preview rows."""
+
+    def __init__(self, page):
+        self.page = page
+        self.button = None
+
+    def start(self, button):
+        self.button = button
+        self.original_content = button.content
+        self.original_disabled = button.disabled
+        self.request = object()
+        button.content = PREPARING_PREVIEW
+        button.disabled = True
+        try:
+            self.page.update(button)
+        except Exception:
+            self.finish()
+            raise
+        return self.request
+
+    async def ready(self, request):
+        # Let the desktop transport flush the patch and give Flutter a frame.
+        await asyncio.sleep(.032)
+        return self.button is not None and self.request is request
+
+    def finish(self, request=None):
+        if self.button is not None and (request is None or self.request is request):
+            self.button.content = self.original_content
+            self.button.disabled = self.original_disabled
+            self.button = None
+            return True
+        return False
 
 
 class PreviewDivider:

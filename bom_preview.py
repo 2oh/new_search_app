@@ -6,7 +6,7 @@ from pathlib import Path
 import flet as ft
 import pandas as pd
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
-from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT as ROW_HEIGHT, PreviewDivider
+from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT as ROW_HEIGHT, PreviewDivider, PreviewOpening
 
 
 HEADING_HEIGHT = 56
@@ -31,9 +31,17 @@ class BomTableArea(ft.Container):
         return not self.visible
 
 
+@ft.control('Column')
+class BomPreviewListing(ft.Column):
+    def is_isolated(self):
+        # Retain the last transmitted rows while the ordinary table is visible.
+        return not self.visible
+
+
 class BomPreview:
-    def __init__(self, page, *, busy, make_preview, split_path, set_output_target, candidate_button):
+    def __init__(self, page, *, busy, make_preview, split_path, set_output_target, candidate_button, report_error):
         self.page, self.busy = page, busy
+        self.report_error = report_error
         self.make_preview, self.split_path = make_preview, split_path
         self.set_output_target = set_output_target
         self.candidate_button = candidate_button
@@ -50,6 +58,7 @@ class BomPreview:
         self.fixed_pdf_width = None
         self.selection_changed = False
         self.navigation_focused = False
+        self.opening = PreviewOpening(page)
         self.key_repeat = VerticalKeyRepeat(page, self.can_navigate, self.move_preview)
         self.offset = 0
         self.viewport = None
@@ -80,7 +89,7 @@ class BomPreview:
             height=HINT_HEIGHT, padding=ft.Padding.symmetric(horizontal=6))
         self.list = ft.ListView(expand=True, padding=0, spacing=0, item_extent=ROW_HEIGHT,
             build_controls_on_demand=True, on_scroll=self.track_scroll)
-        self.listing = ft.Column([self.hint_strip, self.heading, self.list], spacing=0, visible=False)
+        self.listing = BomPreviewListing([self.hint_strip, self.heading, self.list], spacing=0, visible=False)
         self.label = ft.Text(size=14, color=ft.Colors.PRIMARY, weight=ft.FontWeight.BOLD,
             max_lines=2, overflow=ft.TextOverflow.ELLIPSIS)
         self.image = ft.Image(src='', fit=ft.BoxFit.CONTAIN, expand=True, visible=False)
@@ -103,6 +112,10 @@ class BomPreview:
 
         async def route(event):
             if self.candidate_dialog_open:
+                return
+            if event.key == 'Escape' and self.opening.button is not None:
+                self.close()
+                self.page.update()
                 return
             if not self.can_navigate():
                 if previous:
@@ -158,19 +171,37 @@ class BomPreview:
             pdf_cell.expand = None if fixed_pdf else 5
 
     def track_scroll(self, event):
-        self.offset, self.viewport = event.pixels, event.viewport_dimension
+        if self.panel.visible:
+            self.offset, self.viewport = event.pixels, event.viewport_dimension
 
-    async def toggle(self, df):
-        if self.busy() or self.candidate_dialog_open or df.empty:
+    async def toggle(self, df, event=None):
+        if self.opening.button is not None or self.busy() or self.candidate_dialog_open or df.empty:
             return
         if self.panel.visible:
-            self.close()
-            self.page.update()
+            if event is None or event.control is self.close_button:
+                self.close()
+                self.page.update()
             return
-        if self.source is not df:
-            self.prepare_rows(df)
-        self.list.controls = list(self.rows)
-        self.resize()
+        if event is not None and event.control is self.close_button:
+            return
+        request = self.opening.start(self.button)
+        try:
+            if not await self.opening.ready(request):
+                return
+            if self.source is not df:
+                self.prepare_rows(df)
+                self.list.controls = list(self.rows)
+            self.resize()
+        except asyncio.CancelledError:
+            if self.opening.finish(request):
+                self.page.update()
+            raise
+        except Exception as exc:
+            self.opening.finish()
+            self.invalidate_rows()
+            self.report_error(f'プレビューを開けません：{exc}')
+            return
+        self.opening.finish()
         self.set_visible(True)
         first = next((index for index, path in enumerate(self.paths) if path), 0)
         await self.select(first, scroll=True)
@@ -194,6 +225,7 @@ class BomPreview:
         self.checkboxes.clear()
         self.rows = []
         self.list.controls = []
+        self.offset, self.viewport = 0, None
 
     def prepare_rows(self, df):
         self.invalidate_rows()
@@ -249,6 +281,7 @@ class BomPreview:
             self.on_visibility(visible)
 
     def close(self):
+        self.opening.finish()
         if not self.panel.visible:
             return
         self.key_repeat.stop()
@@ -256,10 +289,8 @@ class BomPreview:
         self.pending = None
         if self.index is not None:
             self.list.controls[self.index].bgcolor = None
-        self.list.controls = []
         self.index = None
         self.navigation_focused = False
-        self.offset, self.viewport = 0, None
         self.image.visible = False
         self.set_visible(False)
         self.selection_changed = False

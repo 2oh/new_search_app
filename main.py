@@ -29,7 +29,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.30"
+APP_VERSION = "v1.4.31"
 PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -1776,13 +1776,18 @@ def main(page: ft.Page):
             ),
         )
 
+    def report_preview_error(text):
+        message.value = text
+        page.update()
+
     bom_preview = BomPreview(page, busy=lambda: pdf_action_state["processing"],
         make_preview=create_pdf_preview_image, split_path=split_pdf_path_for_two_line_display,
-        set_output_target=set_preview_output_target, candidate_button=create_candidate_button)
+        set_output_target=set_preview_output_target, candidate_button=create_candidate_button,
+        report_error=report_preview_error)
     bom_actions = []
 
     async def toggle_bom_preview(event):
-        await bom_preview.toggle(current_df)
+        await bom_preview.toggle(current_df, event)
 
     bom_preview.button.on_click = toggle_bom_preview
     bom_preview.close_button.on_click = toggle_bom_preview
@@ -1792,6 +1797,7 @@ def main(page: ft.Page):
 
         current_df = df.copy()
         if not bom_preview.panel.visible:
+            bom_preview.close()
             bom_preview.invalidate_rows()
 
         search_text_fields.clear()

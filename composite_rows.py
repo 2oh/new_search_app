@@ -54,10 +54,14 @@ class CompositeRows:
             on_blur=lambda e:setattr(self, 'navigation_focused', False))
         previous_keyboard_handler = self.page.on_keyboard_event
         async def route_key(event):
+            if event.key == 'Escape' and self.preview_opening.button is not None:
+                self.close_preview()
+                self.page.update()
+                return
             if self.can_navigate():
                 key = event.key.replace(' ', '')
                 if key == 'Escape':
-                    self.toggle_preview()
+                    await self.toggle_preview()
                     return
                 if not self.navigation_focused:
                     if key not in ('ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'):
