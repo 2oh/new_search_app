@@ -15,6 +15,7 @@ import uuid
 from urllib.parse import quote
 
 from normal_search import SearchLimitExceeded, SearchTerms, path_key
+from publish_retention import commit_publication
 
 VERSION = '1'
 MANIFEST = 'pdf-latest.json'
@@ -170,21 +171,22 @@ def ingest(root, database, report=lambda text: None):
         temporary.unlink(missing_ok=True)
 
 
-def publish(database, folder):
+def publish(database, folder, report=None):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     name = f'pdf-catalog-{uuid.uuid4().hex}.sqlite'
-    target = folder / name
+    staged = folder / f'.{name}'
     try:
-        with connect(database, True) as source, connect(target) as dest:
+        with connect(database, True) as source, connect(staged) as dest:
             source.backup(dest)
-        info = validate(target)
-        manifest = {'file': name, 'sha256': digest(target), 'size': target.stat().st_size,
+        info = validate(staged)
+        manifest = {'file': name, 'sha256': digest(staged), 'size': staged.stat().st_size,
                     'updated': info['updated']}
-        save_json(folder / MANIFEST, manifest)
+        commit_publication(folder / MANIFEST, manifest, staged, database,
+                           save_json=save_json, lock=operation_lock, report=report)
         return manifest
     except Exception:
-        target.unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
         raise
 
 

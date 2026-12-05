@@ -1,0 +1,7 @@
+{
+  "root": "\\\\FILESERVER\\共有\\構成部品表",
+  "database": "C:\\PartsNameSearch\\storage\\index.sqlite",
+  "publish": "\\\\FILESERVER\\共有\\構成部品表検索DB",
+  "logs": "logs",
+  "exclude": []
+}

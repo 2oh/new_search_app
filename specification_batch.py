@@ -9,20 +9,24 @@ from tempfile import TemporaryDirectory
 import uuid
 
 from pdf_catalog import connect, digest, operation_lock, save_json
+from publish_retention import commit_publication
 from specification_catalog import MANIFEST, SOURCE_NAME, build, validate
 
 
-def publish(database, folder):
+def publish(database, folder, report=None):
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f'spec-catalog-{uuid.uuid4().hex}.sqlite'
+    staged = target.with_name(f'.{target.name}')
     try:
-        with connect(database, True) as source, connect(target) as destination:
+        with connect(database, True) as source, connect(staged) as destination:
             source.backup(destination)
-        info = validate(target)
-        save_json(folder / MANIFEST, dict(file=target.name, sha256=digest(target),
-                                          size=target.stat().st_size, updated=info['updated']))
+        info = validate(staged)
+        manifest = dict(file=target.name, sha256=digest(staged),
+                        size=staged.stat().st_size, updated=info['updated'])
+        commit_publication(folder / MANIFEST, manifest, staged, database,
+                           save_json=save_json, lock=operation_lock, report=report)
     except Exception:
-        target.unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
         raise
     return target
 
@@ -60,7 +64,7 @@ def main(argv=None):
         with operation_lock(paths['publish'] / '.specification-update.lock'), TemporaryDirectory() as temp:
             database = Path(temp) / 'specification.sqlite'
             info = build(source, database, warn)
-            target = publish(database, paths['publish'])
+            target = publish(database, paths['publish'], logger.info)
         logger.info('公開完了：%s / 車番 %s 件 / 警告 %d 件', target.name, info['count'], warning_count)
         return 0
     except Exception:

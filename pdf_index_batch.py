@@ -39,7 +39,7 @@ def main(argv=None):
         with operation_lock(paths['database'].with_suffix('.update.lock')):
             logger.info('PDF索引の更新開始')
             ingest(paths['root'], paths['database'], logger.info)
-            published = publish(paths['database'], paths['publish'])
+            published = publish(paths['database'], paths['publish'], logger.info)
             logger.info('公開完了：%s', published['file'])
         return 0
     except Exception:

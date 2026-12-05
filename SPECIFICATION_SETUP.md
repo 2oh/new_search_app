@@ -1,5 +1,7 @@
 # 仕様Excel①のDB作成バッチ
 
+v1.4.34以降、3種のDBを一緒に更新する場合は [DB更新タスクの手順](DB_TASK_SETUP.md) を使います。仕様DBの入力と個別実行の詳細は以下のとおりです。
+
 ## テスト環境で準備する
 
 1. バッチ用フォルダに `specification_update.exe`、`manual_specification.cmd`、`daily_specification.cmd`、`specification_config.example.json` を置きます。

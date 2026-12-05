@@ -10,8 +10,10 @@ dist-size-check/
 normal_stack.json
 normal_stack.json.*.tmp
 pdf_index_config.json
+batch_config.json
+specification_config.json
 storage/
-logs/pdf-index/
+logs/
 
 # Local part stock
 part_stock.json
