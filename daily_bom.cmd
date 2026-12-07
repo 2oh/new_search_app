@@ -3,6 +3,7 @@ setlocal DisableDelayedExpansion
 chcp 65001 >nul
 set "bom_exe=%~dp0parts_name_ingest_v0.1.4.exe"
 set "bom_config=%~dp0batch_config.json"
+if exist "%~dp0db_update_config.json" set "bom_config=%~dp0db_update_config.json"
 if not exist "%bom_exe%" (
   echo ERROR: Missing "%bom_exe%"
   exit /b 2

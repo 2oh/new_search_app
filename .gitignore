@@ -10,6 +10,7 @@ dist-size-check/
 normal_stack.json
 normal_stack.json.*.tmp
 pdf_index_config.json
+db_update_config.json
 batch_config.json
 specification_config.json
 storage/

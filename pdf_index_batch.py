@@ -1,12 +1,12 @@
 """Daily PDF index builder. Run with --config <json>; Python not needed in EXE."""
 import argparse
 from datetime import datetime
-import json
 import logging
 from pathlib import Path
 import sys
 
 from pdf_catalog import ingest, operation_lock, publish
+from db_update_config import load
 
 APP_VERSION = 'v1.3.1'
 
@@ -21,16 +21,7 @@ def main(argv=None):
     logger.addHandler(logging.StreamHandler(sys.stdout))
     try:
         config_file = args.config.absolute()
-        config = json.loads(config_file.read_text(encoding='utf-8-sig'))
-        paths = {}
-        for key in ('root', 'database', 'publish', 'logs'):
-            value = config.get(key)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f'設定に {key} が必要です')
-            path = Path(value)
-            paths[key] = path if path.is_absolute() else config_file.parent / path
-        if paths['database'].suffix.lower() not in ('.sqlite', '.db'):
-            raise ValueError('databaseはDBファイル名まで指定してください')
+        paths = load(config_file, 'pdf_index')
         paths['logs'].mkdir(parents=True, exist_ok=True)
         handler = logging.FileHandler(paths['logs'] / f'pdf-index-{datetime.now():%Y%m%d}.log', encoding='utf-8')
         handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))

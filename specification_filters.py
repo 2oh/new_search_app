@@ -6,11 +6,16 @@ import flet as ft
 import specification_catalog as catalog
 
 
-def choose_values(page, title, options, selected, apply_values, *, max_columns=1, empty_label='（直下）'):
+def choose_values(page, title, options, selected, apply_values, *, max_columns=1,
+                  empty_label='（直下）', max_list_height=None, fold=str.casefold):
     selected = set(selected)
-    width = min(1100, max(240, (page.width or 1400) - 120)) if max_columns > 1 else 440
+    width = min(1100 if max_columns > 1 else 440, max(200, (page.width or 1400) - 120))
     columns = min(max_columns, max(1, int(width // 200)))
-    listing = ft.ListView(width=width, height=380 if columns > 1 else 330, build_controls_on_demand=True)
+    preferred_height = max_list_height or (380 if columns > 1 else 330)
+    # Leave room for the dialog margins, title, text field and action buttons.
+    available_height = max(48, (page.height or 800) - 220)
+    listing = ft.ListView(width=width, height=min(preferred_height, available_height),
+                         build_controls_on_demand=True)
 
     def change(event, value):
         if event.control.value:
@@ -19,10 +24,10 @@ def choose_values(page, title, options, selected, apply_values, *, max_columns=1
             selected.discard(value)
 
     def draw(event=None):
-        needle = (find.value or '').casefold()
+        needle = fold(find.value or '')
         boxes = [ft.Checkbox(label=value or empty_label, value=value in selected, height=36 if columns > 1 else None,
                              on_change=lambda e, v=value: change(e, v))
-                 for value in options if needle in (value or empty_label).casefold()]
+                 for value in options if needle in fold(value or empty_label)]
         if not boxes:
             listing.controls = [ft.Text('該当する選択肢がありません')]
         elif columns == 1:
@@ -84,4 +89,5 @@ class SpecificationFilters:
             self.refresh()
 
         columns = 3 if field in ('model', 'gvw', 'deck_width', 'headboard_width') else 1
-        choose_values(self.owner.page, catalog.FIELDS[field], choices, selected, apply, max_columns=columns)
+        choose_values(self.owner.page, catalog.FIELDS[field], choices, selected, apply,
+                      max_columns=columns, max_list_height=720)

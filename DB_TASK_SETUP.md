@@ -1,28 +1,43 @@
 # WindowsのDB更新バッチをまとめて運用する
 
-v1.4.34ではアプリAから、PDF索引、構成部品表DB、仕様DBの更新バッチを一式で作成できます。更新端末のローカルフォルダに配置し、各DBの公開先をアプリAの「検索データ配信元フォルダ」に合わせます。更新端末でPythonやExcelのインストールは不要です。
+アプリAのPDF索引、構成部品表DB、仕様DBをWindowsの更新端末で作成し、アプリAの「検索データ配信元フォルダ」に公開します。更新端末でPythonやExcelのインストールは不要です。
 
 ## 1．更新用端末に配置する
 
-ビルド済みの `dist/db_update` の中身を、例えば `C:\Search DB Update` にコピーします。設定例に対応する設定を下表の名前で同じフォルダへ置きます。実際の設定はUTF-8で保存してください。
+ビルド済みの `dist/db_update` の中身を、例えば `C:\Search DB Update` にコピーします。`db_update_config.example.json` を `db_update_config.json` に複製し、配置先でUTF-8のまま編集します。まとめ実行・個別実行ともにこの設定を使います。
 
-| 更新対象 | EXE | 設定名 | 個別実行用CMD | 公開先の目印 |
+| 更新対象 | EXE | 統合JSONがない場合の設定名 | 個別実行用CMD | 公開先の目印 |
 | --- | --- | --- | --- | --- |
 | PDF索引 | `pdf_index_update.exe` | `pdf_index_config.json` | `daily_pdf_index.cmd` / `manual_pdf_index.cmd` | `pdf-latest.json` |
 | 構成部品表 | `parts_name_ingest_v0.1.4.exe` | `batch_config.json` | `daily_bom.cmd` / `manual_bom.cmd` | `latest.json` と `ASSY名一覧.xlsx` |
 | 車両仕様 | `specification_update.exe` | `specification_config.json` | `daily_specification.cmd` / `manual_specification.cmd` | `spec-latest.json` |
 
-- 各設定の `root` には対象の元データのフォルダを指定します。仕様DBの `root` は `ｽﾗｲﾄﾞ仕様一覧.xlsx` があるフォルダです。
-- 3設定の `publish` は同じ配信フォルダを指定します。本番切替時はアプリAで参照中の共有フォルダを使います。共有パスには `\\サーバー\共有\フォルダ` のUNCパスを使い、JSON内でバックスラッシュを二重にします。
-- PDF・構成部品表の `database` は更新端末の別々のローカル作業DBです。仕様DBの作業領域はWindowsの一時フォルダです。各 `logs` は更新端末のログ保存先です。
-- 既存設定を使う場合は、既存JSONを控えてから新しいバッチ用フォルダへコピーします。相対パスは**設定JSONのあるフォルダが基準**です。移動前と同じ実体を指すよう、`root`、`database`、`publish`、`logs`、構成部品表の `exclude` を確認し、必要な箇所は絶対パスに直します。例えば旧設定の `"database": "storage/index.sqlite"` が `C:\PartsNameSearch\storage\index.sqlite` を指していた場合、新設定には `"database": "C:/PartsNameSearch/storage/index.sqlite"` と書くと、同じ作業DBで差分更新を再開できます。
-- 更新を実行するWindowsアカウントで、元データの読み取り、共有配信先への読み書きと期限切れDBの削除、作業DBとログの読み書きができることを確認します。アプリを使うアカウントには共有配信先の読み取り権限が必要です。
+新しいCMDは同じフォルダに `db_update_config.json` があれば優先します。設定内容のエラーは終了コード `1` になります。このファイルがなければ表の個別JSONを使います。EXEを直接実行する場合は、従来どおり `--config` で使うJSONを指定できます。
+
+### 既存設定から移行する
+
+旧JSONを控え、値を次のように写します。
+
+| 旧設定 | `db_update_config.json` の項目 | 指定する場所 |
+| --- | --- | --- |
+| 3ファイルの `publish` | `publish` | アプリAで参照中の共通配信フォルダ。旧配信先が異なる場合は、切替先を決めてから実行します。 |
+| 3ファイルの `logs` | `logs` | 更新端末上の共通ログフォルダ。ファイル名の先頭は `pdf-index-`、`batch-`、`specification-` です。 |
+| `pdf_index_config.json` の `root` と `database` | `pdf_index.root` と `pdf_index.database` | PDF親フォルダとPDF索引の作業DB。 |
+| `batch_config.json` の `root` と `database` | `bom.root` と `bom.database` | 構成部品表の親フォルダと既存作業DB。同じ作業DBを指せば差分更新を引き継ぎます。 |
+| `batch_config.json` の `exclude` | `bom.exclude` | 除外フォルダの配列。除外先がなければ `[]` とします。 |
+| `specification_config.json` の `root` | `specification.root` | `ｽﾗｲﾄﾞ仕様一覧.xlsx` のあるフォルダ。 |
+| 新規項目 | `specification.database` | 更新端末上の仕様DB専用ファイル。例は `storage/specification.sqlite`。処理のたびに全件再作成し、正常に公開できた版の作業DBをここに保存します。旧設定形式で `database` を省略した場合は一時フォルダを使います。 |
+
+- 相対パスは `root`、`database`、`publish`、`logs`、`exclude` のどれも、設定JSONのあるフォルダが基準です。同じ場所にJSONを置く場合や、元データ等も同じ相対位置へ移す場合は相対パスを使えます。
+- JSONの場所だけを変えて同じ実体を参照する場合は、旧JSONの基準位置から実パスを確認し、絶対パスに書き換えます。例えば旧JSONが `C:\PartsNameSearch` にあり、`"database": "storage/index.sqlite"` だった場合、新JSONの `bom.database` は `"C:/PartsNameSearch/storage/index.sqlite"` とします。
+- 共有フォルダのJSON表記例は `"//FILESERVER/共有/検索データ配信"` です。除外する共有フォルダは、例えば `"exclude": ["//FILESERVER/共有/構成部品表/旧版"]` とします。旧JSONの `"exclude": ["../保管/旧版"]` を移す場合も、旧JSONを基準に実パスを確認します。
+- 3つの `database` は別々のローカル作業ファイルを指定します。更新を実行するWindowsアカウントに、元データの読み取り、共有配信先の読み書きと期限切れDBの削除、作業DBとログの読み書き権限が必要です。アプリを使うアカウントには共有配信先の読み取り権限が必要です。
 
 PDFと仕様の入力の詳細は [PDF索引の手順](PDF_INDEX_SETUP.md) と [仕様DBの手順](SPECIFICATION_SETUP.md) を参照してください。
 
 ### 構成部品表のASSY名
 
-同じ配信先の既存の `assy_name_map.csv` をそのまま使います。UTF-8（BOM付き可）で、見出しは `元シート名,統一ASSY名` です。元シート名は `ASSY名一覧.xlsx` の「元シート名」と完全一致で指定します。統一ASSY名が空欄の場合や、対応表に登録していない元シート名は元のままです。
+`publish` に指定した配信先直下の `assy_name_map.csv` を使います。同じ配信先なら既存のCSVをそのまま使えます。配信先を変える場合はCSVも新配信先の直下へコピーします。UTF-8（BOM付き可）で、見出しは `元シート名,統一ASSY名` です。例えば元Excelのシート名 `組立` を `台枠` と表示するには、見出しの下に `組立,台枠` と記入します。元シート名は `ASSY名一覧.xlsx` の「元シート名」と完全一致で指定します。統一ASSY名が空欄の場合や、対応表に登録していない元シート名は元のままです。
 
 構成部品表の公開DBだけに対応表を反映し、元Excelと作業DBのシート名を保持します。対応表の形式不正や元シート名の重複はログに記録し、前回公開を維持します。一覧をExcelで開いたまま上書きできない場合はログに記録されます。この場合もDBの公開は完了します。
 

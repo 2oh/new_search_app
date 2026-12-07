@@ -69,6 +69,10 @@ def path_from_manifest(folder, name):
 
 
 def run(bundle, legacy_bom_exe=None):
+    assert (bundle / 'db_update_config.example.json').is_file()
+    for name in ('db_update_config.json', 'pdf_index_config.json',
+                 'batch_config.json', 'specification_config.json'):
+        assert not (bundle / name).exists(), name
     with TemporaryDirectory(prefix='db-update-') as temp:
         base = Path(temp)
         install = base / '日本語 space & folder'
@@ -132,10 +136,75 @@ def run(bundle, legacy_bom_exe=None):
         assert (share / 'latest.json').read_bytes() == bom_before
         assert (share / 'pdf-latest.json').read_bytes() == pdf_before
         assert (share / 'spec-latest.json').read_bytes() != spec_before
+
+        combined = 'db_update_config.json'
+        # A broken combined config takes priority over any valid old configs.
+        mapping.write_text('元シート名,統一ASSY名\n組立,台枠\n', encoding='utf-8')
+        (install / combined).write_text('{}', encoding='utf-8')
+        command('daily_db_update.cmd', 1, b'PDF=1 BOM=1 Specification=1')
+        config(install, combined, publish='../共通 の配信先', logs='combined logs',
+               pdf_index=dict(root='../元データ/PDF', database='storage/pdf-index.sqlite'),
+               bom=dict(root='../元データ/構成部品表', database='storage/bom.sqlite',
+                        exclude=['../元データ/構成部品表/除外']),
+               specification=dict(root='../元データ/仕様', database='storage/specification.sqlite'))
+        (install / 'batch_config.json').unlink()
+        (install / 'specification_config.json').unlink()
+
+        excluded = base / '元データ/構成部品表/除外'
+        excluded.mkdir()
+        shutil.copyfile(base / '元データ/構成部品表/架装種別/0001 部品表.xlsx', excluded / '0002 除外.xlsx')
+        command('manual_db_update.cmd', contains=b'PDF=0 BOM=0 Specification=0')
+        for job, manifest, sync in JOBS:
+            previous = path_from_manifest(share, manifest)
+            command(f'daily_{job}.cmd')
+            assert path_from_manifest(share, manifest) != previous
+            command(f'manual_{job}.cmd', contains=b'Finished. Exit code: 0')
+            assert sync(share, base / f'combined-client-{job}.sqlite')
+        for prefix in ('pdf-index-', 'batch-', 'specification-'):
+            assert list((install / 'combined logs').glob(f'{prefix}*.log')), prefix
+        with pdf_catalog.connect(install / 'storage/bom.sqlite', True) as database:
+            assert database.execute('SELECT COUNT(*) FROM workbooks').fetchone()[0] == 1
+        spec_db = install / 'storage/specification.sqlite'
+        spec_bytes = spec_db.read_bytes()
+        spec_before = (share / 'spec-latest.json').read_bytes()
+        assert specification_catalog.validate(spec_db)['count'] == '6'
+        spec_source = base / '元データ/仕様' / SOURCE_NAME
+        make_workbook(spec_source, duplicate=True)
+        command('daily_db_update.cmd', 1, b'PDF=0 BOM=0 Specification=1')
+        assert (share / 'spec-latest.json').read_bytes() == spec_before
+        assert spec_db.read_bytes() == spec_bytes
+        make_workbook(spec_source)
+        updated = load_workbook(spec_source)
+        try:
+            updated.active.cell(4, 2, '0050')
+            updated.save(spec_source)
+        finally:
+            updated.close()
+        command('daily_specification.cmd')
+        assert '0050' in specification_catalog.vehicle_details(spec_db)
+        assert '0050' in specification_catalog.vehicle_details(path_from_manifest(share, 'spec-latest.json'))
+        duplicate_config = json.loads((install / combined).read_text(encoding='utf-8-sig'))
+        duplicate_config['specification']['database'] = 'storage/../storage/bom.sqlite'
+        config(install, combined, **duplicate_config)
+        spec_before = (share / 'spec-latest.json').read_bytes()
+        bom_before = (share / 'latest.json').read_bytes()
+        command('daily_db_update.cmd', 1, b'PDF=0 BOM=1 Specification=1')
+        assert (share / 'spec-latest.json').read_bytes() == spec_before
+        assert (share / 'latest.json').read_bytes() == bom_before
+        duplicate_config['specification']['database'] = 'storage/specification.sqlite'
+        duplicate_config['bom']['database'] = 'storage/invalid\0.sqlite'
+        config(install, combined, **duplicate_config)
+        command('daily_db_update.cmd', 1, b'PDF=0 BOM=1 Specification=0')
+        duplicate_config['bom']['database'] = 'storage/bom.sqlite3'
+        (install / 'storage/bom.sqlite').rename(install / 'storage/bom.sqlite3')
+        config(install, combined, **duplicate_config)
+        command('daily_bom.cmd')
+        assert (share / 'latest.json').read_bytes() != bom_before
         assert not list(other_cwd.iterdir()), list(other_cwd.iterdir())
 
-    print('PASS: combined and individual EXEs/CMDs; relative configs; three client syncs; '
-          'ASSY aliases and inventory; retention; partial failure and preserved publication')
+    print('PASS: legacy and consolidated configuration; combined and individual EXEs/CMDs; relative configs; '
+          'three client syncs; BOM exclusions, ASSY aliases and inventory; retention; '
+          'partial failure and preserved publication; specification work DB persistence and rebuild')
     if legacy_bom_exe:
         print('PASS: incrementally updated the work DB built by the legacy BOM EXE')
 

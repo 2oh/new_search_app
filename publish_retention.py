@@ -1,4 +1,5 @@
 """Commit a validated SQLite publication and retain recent generations."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -50,7 +51,8 @@ def _remove_expired(folder, pattern, protected):
     return len(expired)
 
 
-def commit_publication(manifest_path, manifest, staged, database, *, save_json, lock, report=None):
+def commit_publication(manifest_path, manifest, staged, database, *, save_json, lock, report=None,
+                       working_update=nullcontext):
     """Switch the family manifest under lock and clean up after the switch."""
     def notify(message):
         if report is not None:
@@ -76,23 +78,24 @@ def commit_publication(manifest_path, manifest, staged, database, *, save_json, 
             except (OSError, ValueError) as exc:
                 inspection_error = exc
 
-            target = staged.rename(manifest_path.with_name(current))
-            try:
-                save_json(manifest_path, manifest)
-            except Exception as write_error:
-                # A failed network response can leave the state of the manifest uncertain.
+            with working_update():
+                target = staged.rename(manifest_path.with_name(current))
                 try:
-                    observed = _previous_snapshot(manifest_path, pattern)
+                    save_json(manifest_path, manifest)
+                except Exception as write_error:
+                    # A failed network response can leave the state of the manifest uncertain.
+                    try:
+                        observed = _previous_snapshot(manifest_path, pattern)
+                        if observed != current:
+                            target.unlink()
+                    except (OSError, ValueError):
+                        raise write_error
                     if observed != current:
-                        target.unlink()
-                except (OSError, ValueError):
-                    raise write_error
-                if observed != current:
-                    raise
+                        raise
+                    committed = True
+                    notify(f'最新版情報の書き込みで異常が発生しました。公開を確認し、整理を見送りました：{write_error}')
+                    return
                 committed = True
-                notify(f'最新版情報の書き込みで異常が発生しました。公開を確認し、整理を見送りました：{write_error}')
-                return
-            committed = True
 
             if inspection_error is not None:
                 notify(f'公開DBの整理を見送りました（直前版を確認できません）：{inspection_error}')

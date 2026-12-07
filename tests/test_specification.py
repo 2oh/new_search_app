@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill
@@ -42,6 +43,55 @@ def make_workbook(path, *, duplicate=False):
 
 
 class SpecificationBatchTest(unittest.TestCase):
+    def test_configured_work_db_survives_publish_failure_and_reuses_path(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / SOURCE_NAME
+            make_workbook(source)
+            config = root / 'db_update_config.json'
+            config.write_text(json.dumps(dict(publish='share', logs='logs',
+                                              specification=dict(root='.', database='work/spec.sqlite'))),
+                              encoding='utf-8')
+            args = ['--config', str(config)]
+            database = root / 'work/spec.sqlite'
+            share = root / 'share'
+            manifest = share / MANIFEST
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(args), 0)
+                previous_database = database.read_bytes()
+                previous_manifest = manifest.read_bytes()
+                snapshots = list(share.glob('*.sqlite'))
+                book = Workbook()
+                sheet = book.active
+                sheet.title = SHEET
+                for column, header in HEADERS.items():
+                    sheet.cell(2, column, header)
+                sheet.cell(3, 2, '0050')
+                book.save(source)
+                book.close()
+
+                with patch('specification_batch.save_json', side_effect=PermissionError('manifest read-only')):
+                    self.assertEqual(main(args), 1)
+                self.assertEqual(database.read_bytes(), previous_database)
+                self.assertEqual(manifest.read_bytes(), previous_manifest)
+                self.assertEqual(list(share.glob('*.sqlite')), snapshots)
+                self.assertEqual(list(database.parent.glob('.spec-build-*')), [])
+
+                self.assertEqual(main(args), 0)
+                self.assertEqual(set(vehicle_details(database)), {'0050'})
+
+                with connect(database.with_name('other.sqlite')) as unrelated, unrelated:
+                    unrelated.execute('CREATE TABLE records (id INTEGER)')
+                other = database.with_name('other.sqlite')
+                other_bytes = other.read_bytes()
+                latest_manifest = manifest.read_bytes()
+                config.write_text(json.dumps(dict(publish='share', logs='logs',
+                                                  specification=dict(root='.', database='work/other.sqlite'))),
+                                  encoding='utf-8')
+                self.assertEqual(main(args), 1)
+                self.assertEqual(other.read_bytes(), other_bytes)
+                self.assertEqual(manifest.read_bytes(), latest_manifest)
+
     def test_publish_search_and_preserve_previous_snapshot(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

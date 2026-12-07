@@ -1,0 +1,17 @@
+{
+  "publish": "\\\\FILESERVER\\共有\\検索データ配信",
+  "logs": "logs",
+  "pdf_index": {
+    "root": "\\\\FILESERVER\\共有\\PDF",
+    "database": "storage/pdf-index.sqlite"
+  },
+  "bom": {
+    "root": "\\\\FILESERVER\\共有\\構成部品表",
+    "database": "storage/bom.sqlite",
+    "exclude": ["\\\\FILESERVER\\共有\\構成部品表\\旧版"]
+  },
+  "specification": {
+    "root": "\\\\FILESERVER\\共有\\仕様",
+    "database": "storage/specification.sqlite"
+  }
+}

@@ -1,6 +1,6 @@
 # v1.3.1 PDF索引：現地導入・運用手順
 
-v1.4.34以降、3種のDBを一緒に更新する場合は [DB更新タスクの手順](DB_TASK_SETUP.md) を使います。PDF索引の入力と個別実行の詳細は以下のとおりです。
+v1.4.35以降の統合設定は [DB更新タスクの手順](DB_TASK_SETUP.md) を参照してください。統合JSONの `pdf_index` に `root` と `database` を設定します。以下はPDF索引を個別に配備し、従来のJSONを使う場合の手順です。
 
 この手順は、作成済みのEXEを現地へ持ち込んだ後に行うものです。現地でのビルドやPythonの操作は不要です。
 通常モード・構成部品表モードとも、同じPDF索引を利用します。
@@ -84,7 +84,7 @@ $LASTEXITCODE
 `$LASTEXITCODE`は、別の外部コマンドを挟まずに実行します。処理中はPowerShellを閉じません。
 
 手動実行では、同じフォルダに置いた `manual_pdf_index.cmd` をダブルクリックしても実行できます。終了後に画面が残ります。
-2つのcmdは、同じ場所の `pdf_index_update.exe` と `pdf_index_config.json` を使います。
+2つのCMDは同じ場所の `pdf_index_update.exe` を使い、`db_update_config.json` があれば優先します。統合JSONがない場合は `pdf_index_config.json` を使います。
 既存設定を使う場合はそのまま保持し、開発用設定で上書きしません。
 
 次を確認してください。

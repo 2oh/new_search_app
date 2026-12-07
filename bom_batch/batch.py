@@ -1,12 +1,12 @@
 """Run on the indexing Windows PC, manually or by Task Scheduler."""
 import argparse
 from datetime import datetime
-import json
 import logging
 from pathlib import Path
 import threading
 import time
 import sys
+from db_update_config import CONFIG_NAME, load
 from .catalog import ingest
 from .storage import lock, publish
 from .assy_names import INVENTORY_FILENAME, write_sheet_inventory
@@ -18,7 +18,7 @@ def main():
         if hasattr(stream,'reconfigure'):
             stream.reconfigure(encoding='utf-8',errors='backslashreplace')
     parser = argparse.ArgumentParser(description='構成部品表検索 初回／日次取込')
-    parser.add_argument('--config', default='batch_config.json')
+    parser.add_argument('--config', default=CONFIG_NAME if Path(CONFIG_NAME).exists() else 'batch_config.json')
     parser.add_argument('--full', action='store_true')
     parser.add_argument('--verbose', action='store_true',help='シート別の詳細ログも出力')
     args = parser.parse_args()
@@ -44,11 +44,8 @@ def main():
     try:
         config_path = Path(args.config).resolve()
         report(f'構成部品表DBバッチ開始：設定 {config_path}／取込方式 {"全件" if args.full else "差分"}')
-        cfg = json.loads(config_path.read_text(encoding='utf-8-sig'))
-        def resolve(key):
-            p = Path(cfg[key])
-            return p if p.is_absolute() else config_path.parent/p
-        log_dir = resolve('logs')
+        paths = load(config_path, 'bom')
+        log_dir = paths['logs']
         log_dir.mkdir(parents=True,exist_ok=True)
         logfile = log_dir/f'batch-{datetime.now():%Y%m%d-%H%M%S-%f}.log'
         handler = logging.FileHandler(logfile,encoding='utf-8')
@@ -62,12 +59,10 @@ def main():
         report(f'ログ保存先：{logfile}')
         thread = threading.Thread(target=heartbeat,daemon=True)
         thread.start()
-        db = resolve('database')
-        publish_folder = resolve('publish')
+        db = paths['database']
+        publish_folder = paths['publish']
         with lock(str(db)+'.lock'):
-            stats = ingest(resolve('root'),db,
-                           [str((config_path.parent/Path(p)).resolve()) for p in cfg.get('exclude',[])],
-                           args.full,report)
+            stats = ingest(paths['root'], db, paths['exclude'], args.full, report)
             report('DB公開中：クライアント向けデータを作成しています')
             publication = publish(db,publish_folder,report=report)
             inventory = publish_folder/INVENTORY_FILENAME

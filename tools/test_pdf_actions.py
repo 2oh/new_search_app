@@ -75,7 +75,7 @@ async def run(root):
             scope['sheet_dropdown'].value = '基本確認'
             await scope['on_extract_click'](None)
             current = inspect.getclosurevars(scope['render_table_from_df']).nonlocals['current_df'].copy()
-            target = Path(temp) / '日本語 & 空白, フォルダ' / '図面 & 1, #50%.pdf'
+            target = Path(temp) / '日本語 & 空白, フォルダ' / '図面 ｶﾞ Ａb & 1, #50%.PDF'
             target.parent.mkdir()
             target.write_bytes(b'%PDF-test')
             current.at[0, '採用PDFパス'] = str(target)
@@ -85,6 +85,9 @@ async def run(root):
                 scope['render_table_from_df'](current)
                 links = [c for c in walk(scope['table'].rows[0]) if callable(getattr(c, 'on_click', None)) and c.on_click.__name__ == 'on_click']
                 assert len(links) == 2 and links[0].content.value == f'({target.parent})'
+                assert links[1].content.value == target.name
+                scope['bom_preview'].prepare_rows(current)
+                assert any(getattr(c, 'value', None) == target.name for c in walk(scope['bom_preview'].rows[0]))
                 with patch.object(app.ft.UrlLauncher, 'launch_url', new_callable=AsyncMock) as launch:
                     await links[0].on_click(None)
                     shortcut = Path(unquote(urlparse(launch.call_args.args[0]).path).lstrip('/'))

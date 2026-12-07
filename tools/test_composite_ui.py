@@ -36,7 +36,8 @@ async def exercise(scope, destination):
     pdfs = destination/'pdfs'
     pdfs.mkdir(exist_ok=True)
     import fitz
-    for name in ('123 first.pdf','123 second.pdf'):
+    first_pdf, second_pdf = '123 ｶﾞ Ｆirst.PDF', '123 ガ Second.pdf'
+    for name in (first_pdf, second_pdf):
         with fitz.open() as document:
             document.new_page().insert_text((72,72),name)
             document.save(pdfs/name)
@@ -73,7 +74,8 @@ async def exercise(scope, destination):
     conditions_dialog = page._dialogs.controls[-1]
     tail_slope_folders = {'ﾋｯﾌﾟﾀﾞｳﾝ(ﾃｰﾙｽﾛｰﾌﾟ)', 'ヒップダウン（テールスロープ）'}
     with patch.object(composite_catalog, 'Catalog', side_effect=AssertionError('catalog loaded before search')) as load_catalog:
-        choices = composite_catalog.FilterChoices(tail_slope_folders | {'タイプA'}, set(), {})
+        mixed_width_folders = {'ﾀｲﾌﾟAb1', 'タイプＡｂ１'}
+        choices = composite_catalog.FilterChoices(tail_slope_folders | mixed_width_folders, set(), {})
         with patch.object(composite_catalog, 'load_filter_choices', return_value=choices):
             await composite.choose_folders()
             folder_dialog = page._dialogs.controls[-1]
@@ -90,10 +92,25 @@ async def exercise(scope, destination):
             assert chip.label.value == 'テールスロープ'
             chip.on_delete(None)
             assert not composite.folders
+            await composite.choose_folders()
+            folder_dialog = page._dialogs.controls[-1]
+            find, listing = folder_dialog.content.controls
+            find.value = 'ﾀｲﾌﾟab1'
+            find.on_change(None)
+            mixed, = listing.controls
+            assert mixed.label == 'タイプＡｂ１'
+            mixed.value = True
+            mixed.on_change(SimpleNamespace(control=mixed))
+            folder_dialog.actions[-1].on_click(None)
+            assert composite.folders == mixed_width_folders
+            chip, = composite.condition_controls['folders'].controls
+            assert chip.label.value == 'タイプＡｂ１'
+            chip.on_delete(None)
+            assert not composite.folders
         await composite.choose_folders()
         folder_dialog = page._dialogs.controls[-1]
         folders = folder_dialog.content.controls[1].controls
-        assert [box.label for box in folders] == ['タイプA', 'タイプB']
+        assert [box.label for box in folders] == ['タイプＡ', 'タイプＢ']
         folders[0].value = True
         folders[0].on_change(SimpleNamespace(control=folders[0]))
         folder_dialog.actions[-2].on_click(None)
@@ -140,6 +157,8 @@ async def exercise(scope, destination):
     assert composite.tabs.selected_index == 0
     group = composite.results[0]
     assert len(group['pdfs']) == 2 and group['name'] == 'ブラケット'
+    pdf_column = composite.row_cache[group['key']]['core'].controls[4].content.content
+    assert {item.controls[1].content.value for item in pdf_column.controls} == {first_pdf, second_pdf}
     import specification_catalog as spec
     from specification_batch import publish as publish_spec
     from openpyxl import Workbook
@@ -172,7 +191,7 @@ async def exercise(scope, destination):
     assert collapse.content == '折りたたむ'
     sections = [line.content.controls for line in sections]
     base = composite.assy_aliases.get(original_occurrence['sheet'], original_occurrence['sheet'])
-    assert [row[0].value for row in sections] == [f'{base}（タイプA）', f'{base}（タイプB）', base]
+    assert [row[0].value for row in sections] == [f'{base}（タイプＡ）', f'{base}（タイプＢ）', base]
     assert all(row[0].max_lines == 1 for row in sections)
     links = [row[1].controls[0].controls[0] for row in sections]
     assert [link.content.value for link in links] == ['H0001', 'F1002', '1003']
@@ -201,6 +220,26 @@ async def exercise(scope, destination):
         names = [row.controls[0].content for row in panel.content.controls if isinstance(row, ft.Row)]
         assert names.index('排ガス規制') + 1 == names.index('車型')
         assert '対象架装種別' in names and '架装種別' not in names
+        original_width, original_height = page.width, page.height
+        try:
+            with patch.object(spec, 'options', return_value=[f'{i:03}' for i in range(75)]):
+                for width, height in ((1200, 1050), (640, 640), (460, 440)):
+                    page.width, page.height = width, height
+                    await composite.specification.choose('customer')
+                    listing = show_dialog.call_args.args[0].content.controls[1]
+                    assert listing.height == min(720, height - 220)
+                    assert len(listing.controls) == 75 and listing.controls[-1].label == '074'
+                    await composite.specification.choose('gvw')
+                    listing = show_dialog.call_args.args[0].content.controls[1]
+                    assert listing.height == min(720, height - 220)
+                    if width >= 640:
+                        column_count = 3 if width == 1200 else 2
+                        assert len(listing.controls[0].controls) == column_count
+                        assert sum(len(col.controls) for row in listing.controls for col in row.controls) == 75
+                    else:
+                        assert len(listing.controls) == 75
+        finally:
+            page.width, page.height = original_width, original_height
         await composite.specification.choose('maker')
         dialog = show_dialog.call_args.args[0]
         for checkbox in dialog.content.controls[1].controls:
@@ -232,9 +271,10 @@ async def exercise(scope, destination):
     composite.ids.value = '0001'
     composite.query.value = 'SS400'
     await composite.search()
-    normal.query.value = '123'
+    normal.query.value = '１２３'
     await normal.search()
     assert len(normal.results) == 2
+    assert {row.cells[2].content.content.value for row in normal.result_table.rows} == {first_pdf, second_pdf}
     sample = pdfs / 'タイプA' / '試作'
     sample.mkdir(parents=True)
     (sample / '123 extra.pdf').touch()
@@ -280,7 +320,7 @@ async def exercise(scope, destination):
     filter_panel.select((), True)
     assert not filter_panel.apply_button.disabled and filter_panel.count_label.value == '対象 1件'
     filter_panel.apply()
-    assert [Path(result['path']).name for result in normal.results] == ['123 first.pdf']
+    assert [Path(result['path']).name for result in normal.results] == [first_pdf]
     assert not normal.selection and not filter_panel.is_open
     await normal.choose_folders()
     normal.query.value = 'second'
@@ -289,7 +329,7 @@ async def exercise(scope, destination):
     normal.apply_folder_filter({('タイプA', '試作')})
     normal.exclude.value = ''
     await normal.search()
-    assert [Path(result['path']).name for result in normal.results] == ['123 second.pdf']
+    assert [Path(result['path']).name for result in normal.results] == [second_pdf]
     assert normal.folder_selection == set() and normal.folder_button.style is None
     assert normal.folder_button.content == 'フォルダで絞り込み'
     assert '該当しないフォルダ条件を解除' in normal.message.value
@@ -347,7 +387,7 @@ async def exercise(scope, destination):
     composite.replace_assy_aliases({original['sheet']: '台枠', 'ASSY2': '台枠'})
     assy, _ = composite.assy_cell(dict(group, occurrences=[original, converted]), True)
     section, = assy.content.controls
-    assert section.content.controls[0].value == '台枠（タイプA）'
+    assert section.content.controls[0].value == '台枠（タイプＡ）'
     labels = section.content.controls[1].controls[0].controls
     assert labels[1].tooltip.endswith('元シート名：ASSY2')
     with patch.object(composite, 'open_occurrence', new_callable=AsyncMock) as opened:
@@ -735,7 +775,7 @@ async def exercise(scope, destination):
     with (patch.object(type(composite.page), 'show_dialog') as show_dialog,
           patch.object(type(composite.page), 'pop_dialog')):
         await composite.choose_folders()
-        assert 'タイプC' in [box.label for box in show_dialog.call_args.args[0].content.controls[1].controls]
+        assert 'タイプＣ' in [box.label for box in show_dialog.call_args.args[0].content.controls[1].controls]
         await composite.choose_sheets()
         choices = show_dialog.call_args.args[0].content.controls[1].controls[0].controls[0].controls
         assert {box.label for box in choices} == {'ASSY2', '補助', '取得後の架台'}
@@ -860,7 +900,7 @@ async def serialized_row_lifecycle(destination):
         mode.folders = {'A', 'B'}
         mode.sheets = {'ASSY1', 'ASSY2'}
         mode.open_conditions()
-        assert [c.label.value for c in mode.condition_controls['folders'].controls] == ['A', 'B']
+        assert [c.label.value for c in mode.condition_controls['folders'].controls] == ['Ａ', 'Ｂ']
         mode.condition_controls['folders'].controls[0].on_delete(None)
         assert mode.folders == {'B'} and mode.sheets == {'ASSY1', 'ASSY2'}
         for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end):

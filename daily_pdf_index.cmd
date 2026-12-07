@@ -2,6 +2,7 @@
 setlocal
 set "pdf_index_exe=%~dp0pdf_index_update.exe"
 set "pdf_index_config=%~dp0pdf_index_config.json"
+if exist "%~dp0db_update_config.json" set "pdf_index_config=%~dp0db_update_config.json"
 if not exist "%pdf_index_exe%" (
   echo ERROR: Missing "%pdf_index_exe%"
   exit /b 2

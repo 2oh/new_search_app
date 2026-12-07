@@ -30,7 +30,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.34"
+APP_VERSION = "v1.4.35"
 PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -3701,7 +3701,7 @@ def main(page: ft.Page):
     normal_mode.search_indicator.height = composite_mode.progress.height = 6
     for field in (normal_mode.query, normal_mode.exclude, composite_mode.query, composite_mode.exclude):
         field.height = search_field_height
-    install_search_help(page, (normal_mode.query, composite_mode.query),
+    install_search_help((normal_mode.query, composite_mode.query),
                         (normal_mode.exclude, composite_mode.exclude))
     for field in (normal_mode.query, normal_mode.exclude, composite_mode.query,
                   composite_mode.exclude, composite_mode.ids, composite_mode.start, composite_mode.end):

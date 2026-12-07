@@ -215,13 +215,14 @@ class CompositeTests(unittest.TestCase):
 
     def test_body_type_display_keeps_raw_catalog_paths_and_nested_filter(self):
         folder = 'ﾋｯﾌﾟﾀﾞｳﾝ(ﾃｰﾙｽﾛｰﾌﾟ)'
-        nested = folder + r'\サブ'
+        nested = folder + r'\ｻﾌﾞ A-1'
         path = nested + r'\0001_製品.xlsx'
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute('UPDATE workbooks SET folder=?,path=? WHERE id=1', (nested, path))
         choices = catalog.load_filter_choices(self.database)
         self.assertIn(nested, choices.folders)
-        self.assertEqual(catalog.display_bom_folder(nested), r'テールスロープ\サブ')
+        self.assertEqual(catalog.display_bom_folder(nested), r'テールスロープ\サブ　Ａ－１')
+        self.assertEqual(catalog.display_bom_folder('平ﾎﾞﾃﾞｰ B-2'), '平ボデー　Ｂ－２')
         self.assertEqual(catalog.display_bom_folder('ヒップダウン（テールスロープ）'), 'テールスロープ')
         self.assertEqual(catalog.display_bom_folder('ヒップダウン'), 'ヒップダウン')
         model = catalog.Catalog(self.database)

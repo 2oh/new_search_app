@@ -50,7 +50,7 @@ tools/fixturesには架空の小規模ExcelとPDFのみを含めています。
 & 'C:\dev\new_search_app_build_v112\Scripts\python.exe' -B tools/test_db_update_bundle.py
 ```
 
-`dist/db_update` にPDF索引・構成部品表・車両仕様のコンソールEXE、まとめ実行と個別実行のCMD、設定例、配置手順を出力します。作業DB、検証データ、端末固有の設定を持ち込まず、更新端末で既存の設定を引き継ぎます。アプリ本体のEXEは従来どおり別に作成します。更新端末への配置とタスクの切替は [DB更新タスクの手順](DB_TASK_SETUP.md) を参照してください。
+`dist/db_update` にPDF索引・構成部品表・車両仕様のコンソールEXE、まとめ実行と個別実行のCMD、統合設定例 `db_update_config.example.json`、旧形式の設定例、配置手順を出力します。更新端末で既存の設定を引き継ぎ、作業DB、検証データ、端末固有の設定は更新端末側で管理します。アプリ本体のEXEは別に作成します。更新端末への配置とタスクの切替は [DB更新タスクの手順](DB_TASK_SETUP.md) を参照してください。
 
 構成部品表バッチは `bom_batch/` からビルドし、配置と設定の互換性のためEXE名 `parts_name_ingest_v0.1.4.exe` を維持します。アプリCのソースやビルドフォルダは不要です。
 

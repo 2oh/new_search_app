@@ -23,9 +23,10 @@ def normalized(value):
 
 
 def display_bom_folder(folder):
-    components = re.split(r'([/\\])', folder, maxsplit=1)
+    components = re.split(r'([/\\])', folder)
     if normalized(components[0]) == 'ヒップダウン(テールスロープ)':
         components[0] = 'テールスロープ'
+    components[::2] = [fullwidth_part_name(name) if name != '.' else name for name in components[::2]]
     return ''.join(components)
 
 

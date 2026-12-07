@@ -373,7 +373,8 @@ class CompositeMode(CompositeRows):
             setattr(self, attribute, values)
             self.refresh_filter_labels()
         choose_values(self.page, title, sorted(options), selected, apply,
-                      max_columns=5 if attribute == 'sheets' else 1)
+                      max_columns=5 if attribute == 'sheets' else 1,
+                      fold=catalog.normalized if attribute == 'folders' else str.casefold)
 
     async def search(self, event=None):
         if self.normal.busy():

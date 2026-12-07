@@ -16,7 +16,7 @@ CONTENTS = (
     'daily_pdf_index.cmd', 'manual_pdf_index.cmd',
     'daily_bom.cmd', 'manual_bom.cmd',
     'daily_specification.cmd', 'manual_specification.cmd',
-    'pdf_index_config.example.json', 'batch_config.example.json',
+    'db_update_config.example.json', 'pdf_index_config.example.json', 'batch_config.example.json',
     'specification_config.example.json',
     'DB_TASK_SETUP.md', 'PDF_INDEX_SETUP.md', 'SPECIFICATION_SETUP.md', 'COMPOSITE_SETUP.md',
 )

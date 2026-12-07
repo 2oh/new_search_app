@@ -106,18 +106,12 @@ async def run(root):
                     '',
                     '語末に $ を付けると、直後に英数字が続かない一致だけで除外します。',
                 ]
-                assert all(field.always_call_on_tap for field in
-                           (normal.query, normal.exclude, composite.query, composite.exclude))
-                popup, = page.overlay
-                assert popup.ignore_interactions and not popup.visible
-                with patch('search_help.CLICK_HELP_SECONDS', 0):
-                    for field in (normal.query, normal.query, normal.exclude):
-                        await field.on_click(SimpleNamespace(control=field))
-                        assert popup.visible and popup.content.content.value == field.tooltip.message
-                        assert popup.content.content.size == field.tooltip.text_style.size == 16
-                        assert normal.query.selection.base_offset == normal.query.selection.extent_offset == 3
-                        await asyncio.sleep(0.01)
-                        assert not popup.visible
+                for field in (normal.query, normal.exclude, composite.query, composite.exclude):
+                    assert field.tooltip.tap_to_dismiss is False
+                    assert field.tooltip.wait_duration.milliseconds == 800
+                    assert field.tooltip.text_style.size == 16
+                    assert field.on_click is None and field.on_selection_change is not None
+                assert not page.overlay
                 normal.focus = AsyncMock()
                 normal.query.value = 'F123'
                 await normal.search()
