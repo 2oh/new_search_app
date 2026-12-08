@@ -53,22 +53,32 @@ async def exercise(scope, destination):
     assert search_row.controls[1].height == composite.query.height + composite.exclude.height + composite.search_controls.spacing
     assert search_row.controls[1].alignment == ft.Alignment.CENTER_LEFT
     filters = composite.filters
-    assert filters.width == normal.root_display.width
     assert mode_form.controls[0].controls[1].controls == [composite.progress, composite.search_button]
-    assert composite.filter_actions.controls == [composite.conditions_button]
+    assert len(mode_form.controls[0].controls) == 2
+    assert composite.search_pdf_names.label == 'PDFファイル名からも検索' and not composite.search_pdf_names.value
+    assert composite.filter_actions.controls == [composite.conditions_button, composite.search_pdf_names]
     assert filters.content.alignment == ft.MainAxisAlignment.END
-    for width in (400, 608, 1000):
+    for width in (400, 608, 700, 1000):
         composite.resize_filter_row(width)
         assert composite.conditions_button.width >= 136
+        assert composite.ids.width >= 62 and composite.start.width == composite.end.width >= 91
+        assert composite.filter_actions.width == composite.conditions_button.width + composite.filter_actions.spacing + composite.search_pdf_names.width
         total_width = filters.padding.left + sum(control.width for control in filters.content.controls) + 3 * filters.content.spacing
-        if width == 400:
-            assert total_width > width and filters.content.wrap and composite.filter_actions.width < width
-        else:
-            assert total_width == width
+        assert total_width == filters.width >= width
+        assert total_width < 1200
     composite.resize_filter_row(normal.root_display.width)
     assert composite.view.visible and not normal.view.visible and not scope['result_area'].visible
-    assert [o.key for o in scope['mode_dropdown'].options] == ['PDFファイル名','複合','構成部品表']
+    mode_dropdown = scope['mode_dropdown']
+    assert [(option.key, option.text) for option in mode_dropdown.options] == [
+        ('PDFファイル名', 'PDFファイル名'),
+        ('複合', '構成部品表（全体）と仕様'),
+        ('構成部品表', '構成部品表（指定シート）'),
+    ]
+    assert mode_form.controls[0].width == mode_dropdown.width
     page = scope['page']
+    reference = scope['reference_data']
+    pdf_row, bom_row, specification_row = reference.rows
+    assert [row for row in reference.view.controls[1:] if row.visible] == [bom_row, specification_row, pdf_row]
     previous_message = normal.message.value
     composite.open_conditions()
     conditions_dialog = page._dialogs.controls[-1]
@@ -807,6 +817,15 @@ async def exercise(scope, destination):
     composite.show_results()
     composite.query.value = '作図照合サンプル'
     await composite.search()
+    assert not composite.results
+    composite.show_sheets(False)
+    with patch.object(pdf_catalog, 'snapshot_paths') as read_pdf_index:
+        await composite.search()
+        read_pdf_index.assert_not_called()
+    assert not composite.sheet_stock.results
+    composite.show_results()
+    composite.search_pdf_names.value = True
+    await composite.search()
     group, = composite.results
     assert group['identifier'] == 'U8246103-A'
     assert [Path(path).name for path in group['pdfs']] == ['作図照合サンプル【８２４６１０３】.pdf']
@@ -819,7 +838,32 @@ async def exercise(scope, destination):
     await composite.search()
     assert not composite.sheet_stock.results
     composite.show_results()
+    composite.clear_conditions()
+    assert not composite.search_pdf_names.value
+    composite.query.value = 'SS400$'
+    composite.ids.value = '0001'
+    composite.exclude.value = 'first$'
+    await composite.search()
+    group, = composite.results
+    assert {Path(path).name for path in group['pdfs']} == {'123 first.pdf', '123 second.pdf'}
+    composite.search_pdf_names.value = True
+    await composite.search()
+    group, = composite.results
+    assert [Path(path).name for path in group['pdfs']] == ['123 second.pdf']
+    composite.search_pdf_names.value = False
+    composite.exclude.value = 'SS400$'
+    await composite.search()
+    assert not composite.results
+    composite.show_sheets(False)
+    await composite.search()
+    assert not composite.sheet_stock.results
+    composite.show_results()
+    composite.clear_conditions()
     composite.query.value = 'U8246103-A'
+    await composite.search()
+    group, = composite.results
+    assert group['identifier'] == 'U8246103-A' and not group['pdfs']
+    composite.search_pdf_names.value = True
     normal.index_database = lookup_demo/'missing-pdf.sqlite'
     await composite.search()
     assert len(composite.results) == 1 and not composite.results[0]['pdfs']
@@ -828,16 +872,21 @@ async def exercise(scope, destination):
     scope['mode_dropdown'].value = '構成部品表'
     scope['on_mode_change'](None)
     assert scope['result_area'].visible and not composite.view.visible
-    assert scope['reference_data'].rows[1].visible
-    assert scope['reference_data'].texts[1].value == '原本直接参照'
+    assert len(mode_form.controls[0].controls) == 1
+    assert [row for row in reference.view.controls[1:] if row.visible] == [bom_row, pdf_row]
+    assert reference.texts[1].value == '原本直接参照'
     assert '取得' in composite.sync_status.value
+    scope['mode_dropdown'].value = '複合'
+    scope['on_mode_change'](None)
+    assert composite.search_pdf_names.value and composite.query.value == 'U8246103-A'
     await serialized_row_lifecycle(destination)
     return ['composite grouping and filters', 'cold BOM pickers, apply, cancel and refreshed snapshot',
             'nested filter dialogs, clear scope and five-column ASSY',
-            'PDF filename joins to real BOM part and sheet results', 'missing PDF index keeps BOM matches',
+            'optional PDF filename matches in part and sheet results', 'BOM-only ignores PDF exclusions for attachments',
+            'missing PDF index keeps BOM matches', 'search mode survives switching views', 'reference order by mode',
             'part stock persistence', 'multiple PDF links',
             'preview toggle', 'PDF candidate keyboard and mouse navigation', '1500 parts select all', 'source sheet dispatch',
-            'row reuse on selection and preview toggle', 'keyboard navigation preserves selection',
+            'row reuse on selection and preview toggle', 'results/stock row clicks and keyboard navigation preserve selection',
             'late preview discarded after close', 'distinct workbook ASSY links',
             'serialized row rebuilds remain mutable', 'closed preview clears keyboard target',
             'nanosecond workbook date display', 'research resets preview',
@@ -864,7 +913,8 @@ async def serialized_row_lifecycle(destination):
             pack(message)
     session = Session(WireConnection())
     token = _context_page.set(session.page)
-    normal = SimpleNamespace(index_database=destination/'unused.sqlite', busy=lambda:False, header=NormalMode.header)
+    normal = SimpleNamespace(index_database=destination/'unused.sqlite', busy=lambda: False, header=NormalMode.header,
+                             make_preview=lambda path: path, open_pdf=AsyncMock())
     try:
         mode = CompositeMode(session.page, normal, stock_path=destination/'lifecycle-stock.json')
         mode.view.visible = True
@@ -905,13 +955,16 @@ async def serialized_row_lifecycle(destination):
         assert mode.folders == {'B'} and mode.sheets == {'ASSY1', 'ASSY2'}
         for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end):
             field.value = 'previous'
+        mode.search_pdf_names.value = True
         mode.clear_filter_choices()
         assert mode.conditions_button.content == '条件設定' and mode.conditions_button.style is None
         assert all(field.value == 'previous' for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end))
+        assert mode.search_pdf_names.value
         session.page.pop_dialog()
         mode.clear_conditions()
         assert not mode.folders and not mode.sheets
         assert not any(field.value for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end))
+        assert not mode.search_pdf_names.value
         assert len(mode.results) == 3 and len(mode.items) == 1
         session.page.width = 1200
         mode.resize_rows()
@@ -933,6 +986,50 @@ async def serialized_row_lifecycle(destination):
             for row in mode.row_cache.values():
                 assert [cell.width for cell in row['core'].controls] == [cell.width for cell in headings]
         pack(session.get_page_patch())
+
+        mode.results = [
+            dict(base, key=str(i), pdfs=[str(destination / f'{i}-{n}.pdf') for n in range(3)], pdf_status='3件')
+            for i in range(3)
+        ]
+        mode.items = [dict(group) for group in mode.results]
+        mode.selection = {'0'}
+        for show_list in (mode.show_results, mode.show_stock):
+            show_list()
+            before = deepcopy(mode.items) if mode.stock_view else set(mode.selection)
+            target = mode.row_cache['1']
+            row = target['row']
+            assert row.on_click is None
+            await session.dispatch_event(row._i, 'click', None)
+            assert mode.active_key is None and not mode.preview_panel.visible
+            await mode.show_candidates(mode.groups()[0])
+            mode.set_candidate_navigation(True)
+            mode.key_target.focus.reset_mock()
+            await session.dispatch_event(row._i, 'click', None)
+            mode.key_target.focus.assert_awaited_once()
+            assert mode.active_key == '1' and Path(mode.image.src).name == '1-0.pdf'
+            assert row.bgcolor == ft.Colors.SECONDARY_CONTAINER and not mode.navigating_candidates
+            await mode.navigate_key(SimpleNamespace(key='Arrow Down'))
+            assert mode.active_key == '2' and Path(mode.image.src).name == '2-0.pdf'
+            await mode.navigate_key(SimpleNamespace(key='Arrow Up'))
+            assert mode.active_key == '1' and Path(mode.image.src).name == '1-0.pdf'
+            assert before == (mode.items if mode.stock_view else mode.selection)
+
+            links = target['core'].controls[4].content.content.controls[0].controls
+            path = mode.groups()[1]['pdfs'][0]
+            await session.dispatch_event(links[0]._i, 'click', None)
+            normal.open_pdf.assert_awaited_with(path, True)
+            await session.dispatch_event(links[1]._i, 'click', None)
+            normal.open_pdf.assert_awaited_with(path, False)
+            assert mode.active_key == '1'
+            check = target['check']
+            session.apply_patch(check._i, {'value': True})
+            await session.dispatch_event(check._i, 'change', None)
+            assert mode.active_key == '1'
+            assert mode.row_cache['1']['check'].value
+            assert (mode.items[1]['selected'] if mode.stock_view else '1' in mode.selection)
+
+            await mode.toggle_preview()
+            assert mode.active_key is None and row.on_click is None and not mode.preview_panel.visible
     finally:
         session.close()
         _context_page.reset(token)

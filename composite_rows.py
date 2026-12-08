@@ -141,6 +141,12 @@ class CompositeRows:
 
     def make_row(self, group, stacked, number):
         key = group['key']
+
+        async def activate(event):
+            if self.can_navigate():
+                self.key_repeat.stop()
+                await self.activate_row(key)
+
         async def check(event):
             await self.set_row_checked(key, bool(event.control.value))
         checkbox = ft.Checkbox(on_change=check)
@@ -192,9 +198,10 @@ class CompositeRows:
             # Rebuilt keyed controls are reconciled as frozen by Flet 1.0.1.
             # Rows use object identity; scrolling already uses pixel offsets.
             padding=ft.Padding(left=6, top=0, right=6, bottom=6),
+            on_click=activate if self.preview_panel.visible else None,
             bgcolor=ft.Colors.SECONDARY_CONTAINER if key == self.active_key else None,
             border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)))
-        return dict(row=row, core=core, number=number_label, check=checkbox, assy=assy,
+        return dict(row=row, core=core, number=number_label, check=checkbox, assy=assy, activate=activate,
             base_height=max(72,pdf_height+18), assy_height=assy_height+7)
 
     def assy_cell(self, group, expanded):

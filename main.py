@@ -30,7 +30,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.35"
+APP_VERSION = "v1.4.36"
 PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -911,9 +911,14 @@ def main(page: ft.Page):
     )
     mode_dropdown = ft.Dropdown(
         label="検索モード",
-        options=[ft.DropdownOption("PDFファイル名"), ft.DropdownOption("複合"), ft.DropdownOption("構成部品表")],
+        options=[
+            ft.DropdownOption(key="PDFファイル名", text="PDFファイル名"),
+            ft.DropdownOption(key="複合", text="構成部品表（全体）と仕様"),
+            ft.DropdownOption(key="構成部品表", text="構成部品表（指定シート）"),
+        ],
         value=("PDFファイル名" if config.get("search_mode") == "通常" else config.get("search_mode", "構成部品表")),
-        width=200
+        width=252,
+        text_style=ft.TextStyle(size=14),
     )
 
     def get_search_exclusion_description() -> str:
@@ -1002,7 +1007,7 @@ def main(page: ft.Page):
         mode_form.controls = [
             ft.Column([mode_dropdown] + ([] if bom_active else [ft.Row(
                 search_actions, height=search_field_height, vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                alignment=ft.MainAxisAlignment.END, spacing=8)]), spacing=6, width=200),
+                alignment=ft.MainAxisAlignment.END, spacing=8)]), spacing=6, width=mode_dropdown.width),
             excel_control_row if bom_active else ft.Row([
                 manual_field, ft.Container(clear_button, width=mode_action_width,
                     height=2 * search_field_height + manual_field.spacing, alignment=ft.Alignment.CENTER_LEFT),

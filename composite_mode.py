@@ -84,6 +84,7 @@ class CompositeMode(CompositeRows):
         self.refresh_index_label()
         self.query = ft.TextField(label='検索文字列', hint_text=INCLUDE_HINT, expand=True, on_submit=self.search)
         self.exclude = ft.TextField(label='除く文字列', hint_text=EXCLUDE_HINT, expand=True, on_submit=self.search)
+        self.search_pdf_names = ft.Checkbox(label='PDFファイル名からも検索', value=False, width=214)
         self.progress = ft.ProgressBar(value=None, visible=False, width=140)
         self.search_button = ft.Button('検索', width=76, on_click=self.search)
         self.clear_button = ft.OutlinedButton('条件クリア', on_click=self.clear_conditions)
@@ -100,14 +101,14 @@ class CompositeMode(CompositeRows):
         self.conditions_active_style = ft.ButtonStyle(
             bgcolor={ft.ControlState.DEFAULT: ft.Colors.AMBER_400, ft.ControlState.HOVERED: ft.Colors.AMBER_300},
             color=ft.Colors.BLACK, padding=ft.Padding.symmetric(horizontal=8, vertical=4))
-        self.filter_actions = ft.Row([self.conditions_button], spacing=6)
+        self.filter_actions = ft.Row([self.conditions_button, self.search_pdf_names], spacing=6)
         self.filters = ft.Container(ft.Row([self.ids, self.start, self.end, self.filter_actions], spacing=6,
                                            wrap=True, alignment=ft.MainAxisAlignment.END))
         self.resize_filter_row(400)
         self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude])], spacing=6, expand=True)
         self.preview_button = ft.OutlinedButton(SHOW_PDF_PREVIEW, on_click=self.toggle_preview, width=144, height=34,
             style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=8), text_style=ft.TextStyle(size=13)))
-        self.preview_hint = ft.Text('↑↓ 部品 ｜ Esc 閉じる', size=12, visible=False)
+        self.preview_hint = ft.Text('↑↓／クリック 部品 ｜ Esc 閉じる', size=12, visible=False)
         result_label = normal.header('部品検索結果', 0, ft.Colors.PRIMARY)
         result_label.tight = True
         self.result_tab = ft.Tab(label=result_label)
@@ -129,7 +130,7 @@ class CompositeMode(CompositeRows):
         self.toolbar = ft.Row([self.toolbar_actions], height=TOOLBAR_HEIGHT, spacing=8)
         self.list = ft.ListView(expand=True, spacing=0, build_controls_on_demand=True)
         self.image = ft.Image(src='', fit=ft.BoxFit.CONTAIN, width=400, expand=True, visible=False)
-        self.preview_label = ft.Text('↑↓でプレビューする部品を移動できます', color=ft.Colors.PRIMARY, selectable=True)
+        self.preview_label = ft.Text('↑↓または行クリックで表示する部品を選べます', color=ft.Colors.PRIMARY, selectable=True)
         self.candidates = ft.Stack(height=PDF_CANDIDATE_HEIGHT, clip_behavior=ft.ClipBehavior.HARD_EDGE, visible=False)
         self.preview_panel = ft.Container(ft.Column([
             self.preview_label, self.candidates, self.image,
@@ -246,9 +247,10 @@ class CompositeMode(CompositeRows):
     def resize_filter_row(self, right_edge):
         vehicle_width, date_width, button_width = 62, 91, 136
         gaps = 3 * self.filters.content.spacing
-        # Preserve the condition row's footprint when the search button moves above it.
-        end_inset = self.search_button.width + self.filter_actions.spacing
-        minimum = vehicle_width + 2 * date_width + button_width + gaps + end_inset
+        checkbox_space = self.search_pdf_names.width + self.filter_actions.spacing
+        minimum = vehicle_width + 2 * date_width + button_width + gaps + checkbox_space
+        # The filter row can extend past the search inputs on narrow windows.
+        right_edge = max(minimum, right_edge)
         indent = min(210, max(0, right_edge - minimum))
         spare = max(0, right_edge - indent - minimum)
         self.filters.width = right_edge
@@ -256,8 +258,8 @@ class CompositeMode(CompositeRows):
         self.ids.width = vehicle_width + min(58, int(spare / 5))
         self.start.width = self.end.width = date_width + min(54, int(spare / 4))
         self.conditions_button.width = max(button_width, right_edge - indent - self.ids.width
-                                           - 2 * self.start.width - gaps - end_inset)
-        self.filter_actions.width = self.conditions_button.width + end_inset
+                                           - 2 * self.start.width - gaps - checkbox_space)
+        self.filter_actions.width = self.conditions_button.width + checkbox_space
 
     def open_conditions(self, event=None):
         if self.normal.busy() or self.preview_panel.visible:
@@ -306,6 +308,7 @@ class CompositeMode(CompositeRows):
             return
         for field in (self.query, self.exclude, self.ids, self.start, self.end):
             field.value = ''
+        self.search_pdf_names.value = False
         self.clear_filter_choices()
 
     def clear_filter_choices(self, event=None):
@@ -381,6 +384,7 @@ class CompositeMode(CompositeRows):
             return
         self.close_preview()
         sheet_search = self.active_tab >= 2
+        search_pdf_names = self.search_pdf_names.value
         self.progress.visible = True
         self.progress.value = None
         self.normal.set_busy(True, '構成部品表DBを読み込んでいます…')
@@ -396,25 +400,27 @@ class CompositeMode(CompositeRows):
                 conditions['vehicles'] = await asyncio.to_thread(
                     specification_catalog.matching_vehicles, self.specification_database, selected)
             def run(report):
+                search_rows = model.search_sheets if sheet_search else model.search
+                limit = SHEET_RESULT_LIMIT if sheet_search else PART_RESULT_LIMIT
+                search_options = dict(conditions, progress=report, max_results=limit)
+                # When PDF filename search is off, assemble BOM results before fetching attachments.
+                rows = None if search_pdf_names else search_rows(**search_options)
                 paths, pdfs_by_number = None, None
                 warning = ''
-                if not sheet_search or conditions['contains'].strip():
+                if not sheet_search or (search_pdf_names and conditions['contains'].strip()):
                     report(('PDF索引を読み込んでいます…', None))
                     try:
                         _, paths = pdf_catalog.snapshot_paths(self.normal.index_database)
                     except Exception as exc:
                         warning = f'PDF索引を利用できません：{exc}'
                     else:
-                        paths, pdfs_by_number = catalog.prepare_pdf_search(
-                            paths, contains=conditions['contains'], excludes=conditions['excludes'], progress=report)
-                if sheet_search:
-                    rows = model.search_sheets(**conditions, pdfs_by_number=pdfs_by_number,
-                                               progress=report, max_results=SHEET_RESULT_LIMIT)
-                else:
-                    rows = model.search(**conditions, pdfs_by_number=pdfs_by_number,
-                                        progress=report, max_results=PART_RESULT_LIMIT)
-                    if paths is not None:
-                        catalog.attach_pdfs(rows, paths, progress=report)
+                        if search_pdf_names:
+                            paths, pdfs_by_number = catalog.prepare_pdf_search(
+                                paths, contains=conditions['contains'], excludes=conditions['excludes'], progress=report)
+                if rows is None:
+                    rows = search_rows(**search_options, pdfs_by_number=pdfs_by_number)
+                if not sheet_search and paths is not None:
+                    catalog.attach_pdfs(rows, paths, progress=report)
                 return rows, f' / {warning}' if warning else ''
 
             rows, warning = await self.run_search_worker(run)
@@ -619,7 +625,7 @@ class CompositeMode(CompositeRows):
         self.navigating_candidates = False
         self.candidates.controls = []
         self.candidates.visible = False
-        self.preview_hint.value = '↑↓ 部品 ｜ Esc 閉じる'
+        self.preview_hint.value = '↑↓／クリック 部品 ｜ Esc 閉じる'
         self.image.visible = False
         self.preview_label.value = '↑↓でプレビューする部品を移動できます'
         self.preview_label.visible = True
@@ -629,6 +635,8 @@ class CompositeMode(CompositeRows):
             return
         self.preview_panel.visible = visible
         self.preview_divider.set_visible(visible)
+        for cached in self.row_cache.values():
+            cached['row'].on_click = cached['activate'] if visible else None
         self.filters.disabled = visible
         self.tab_bar.disabled = visible
         self.update_clear_stock_action()
@@ -722,7 +730,7 @@ class CompositeMode(CompositeRows):
         self.navigating_candidates = active
         multiple = self.preview_group and len(self.preview_group['pdfs']) > 1
         movement = ('←→ PDF候補 ｜ （1）で← 部品へ' if active else
-                    '↑↓ 部品 ｜ → PDF候補へ' if multiple else '↑↓ 部品')
+                    '↑↓／クリック 部品 ｜ → PDF候補へ' if multiple else '↑↓／クリック 部品')
         self.preview_hint.value = movement + ' ｜ Enter チェックを切り替え ｜ Esc 閉じる'
         self.highlight_candidate()
 

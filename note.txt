@@ -8880,6 +8880,86 @@ dist\db_update に3本の更新EXE、実行CMD、設定例、DB_TASK_SETUP.mdが
 
 
 
+2026/12/8
+
+【v1.4.36 複合の検索範囲切替とプレビュー行選択】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.36
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+1. 検索モードで「構成部品表（全体）と仕様」を選び、「条件設定」の右隣を確認し、「PDFファイル名からも検索」がOFFのまま「作図照合サンプル」を検索する。
+   PDF名にだけある言葉なので、部品・シート検索結果には出ない。
+
+2. ONにして同じ言葉を再検索する。
+   部品 U8246103-A と車番2001のシート「架台」が見つかる。
+
+3. OFFに戻し、品番 U8246103-A で検索する。
+   部品は見つかる。このサンプルPDF名には末尾の -A がないため、通常照合ではPDF候補は出ない。
+
+4. SS400 など複数部品が見つかる条件で検索し、PDFプレビューを表示する。
+   車番0001の該当部品で通常照合の「123 first.pdf」「123 second.pdf」が候補に出ることを確認する。
+   別の部品の品名をクリックすると行の色と図面が切り替わる。
+   続けて上下キーを押すと、クリックした行から移動する。
+
+5. 「構成部品表（指定シート）」モードで参照データの行を確認する。
+   上から構成部品表、図面PDFの順に表示される。
+   「構成部品表（全体）と仕様」に切り替えると、構成部品表、車両仕様、図面PDFの順になる。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログや、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "fix: toggle composite PDF name matches and select preview rows"
+git push -u origin codex/ui-v1.4.36
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.36
+git push origin main
+git tag --list v1.4.36
+git ls-remote --tags origin refs/tags/v1.4.36
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.36 -m "Release v1.4.36"
+git push origin v1.4.36
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1436-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.36).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.36を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.36).exe
+・RELEASE_NOTES.txt、COMPOSITE_SETUP.md
+今回の変更はアプリ側のみ。既存のDBと更新バッチをそのまま使用する。
 
 
 

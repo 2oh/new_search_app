@@ -551,7 +551,9 @@ async def run(root):
                 scope['set_pdf_action_processing'](False)
                 await asyncio.sleep(0.05)
                 assert logic.StackStore('normal_stack.json').load() == selected
-                # A fresh main() must restore both modes from the persisted config.
+                # A fresh main() must restore the stored mode using the current display name.
+                mode_names = {'構成部品表': '構成部品表（指定シート）',
+                              '複合': '構成部品表（全体）と仕様', 'PDFファイル名': 'PDFファイル名'}
                 for mode in ('構成部品表', '通常', 'PDFファイル名', '複合'):
                     scope['mode_dropdown'].value = mode
                     scope['on_mode_change'](None)
@@ -572,7 +574,9 @@ async def run(root):
                             sys.setprofile(old_profile)
                             await asyncio.sleep(0.05)
                         expected = 'PDFファイル名' if mode == '通常' else mode
-                        assert fresh['mode_dropdown'].value == expected
+                        dropdown = fresh['mode_dropdown']
+                        assert dropdown.value == expected
+                        assert next(option.text for option in dropdown.options if option.key == expected) == mode_names[expected]
                         assert fresh['normal_mode'].view.visible == (expected == 'PDFファイル名')
                         assert fresh['composite_mode'].view.visible == (expected == '複合')
                     finally:

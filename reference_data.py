@@ -86,7 +86,9 @@ class ReferenceData:
             ft.Column([self.reference_labels[i], self.status[i]], spacing=0, expand=True)],
             vertical_alignment=ft.CrossAxisAlignment.START, spacing=2)
             for i,label in enumerate(['図面ＰＤＦ：','構成部品表：','車両仕様　：'])]
-        self.view = ft.Column([ft.Text('参照データ',size=12,weight=ft.FontWeight.BOLD), *self.rows],spacing=3)
+        pdf_row, bom_row, specification_row = self.rows
+        self.view = ft.Column([ft.Text('参照データ',size=12,weight=ft.FontWeight.BOLD),
+            bom_row, specification_row, pdf_row], spacing=3)
         self.render()
 
     def set_mode(self, mode):

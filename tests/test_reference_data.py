@@ -78,13 +78,22 @@ class ReferenceTests(unittest.IsolatedAsyncioTestCase):
         panel.render()
         assert not normal.sync_button.disabled
         panel.set_mode('構成部品表')
+        pdf_row, bom_row, specification_row = panel.rows
+        assert [row for row in panel.view.controls[1:] if row.visible] == [bom_row, pdf_row]
         assert panel.texts[1].value == '原本直接参照'
+        assert panel.status[1].value == '選択したExcelを直接読み込む'
         assert panel.texts[0].tooltip == '索引DB作成元：図面フォルダ'
         assert panel.texts[1].tooltip is None
         target.on_hover(SimpleNamespace(control=target, data=True))
         assert panel.texts[1].color is None
         panel.set_mode('複合')
+        assert [row for row in panel.view.controls[1:] if row.visible] == [bom_row, specification_row, pdf_row]
         assert panel.texts[1].tooltip == '索引DB作成元：構成部品表フォルダ'
+        assert panel.status[1].value == '未取込配信データがあります（全3件）'
+        panel.set_mode('PDFファイル名')
+        assert [row for row in panel.view.controls[1:] if row.visible] == [pdf_row]
+        assert panel.texts[0].tooltip == '索引DB作成元：図面フォルダ'
+        assert panel.status[0].value == '最新の配信データを取込済（全3件）'
         panel.invalidate()
         assert not normal.sync_button.disabled
         def inspect(*args):
