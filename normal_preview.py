@@ -21,7 +21,7 @@ HIDE_PREVIEW = 'PDFプレビューを閉じる'
 
 class NormalPreview:
     def init_preview(self):
-        self.on_preview_visibility = None
+        self.auto_preview = True
         self.preview_index = None
         self.preview_stock = False
         self.preview_rows = []
@@ -33,12 +33,12 @@ class NormalPreview:
         self.preview_viewport = None
         self.preview_focused = False
         self.preview_opening = PreviewOpening(self.page)
-        self.key_repeat = VerticalKeyRepeat(self.page, self.can_navigate, self.move_preview)
+        self.key_repeat = VerticalKeyRepeat(self.page, self.preview_has_focus, self.move_preview)
         self.preview_target = ft.TextField(width=1, height=1, read_only=True,
             ignore_up_down_keys=True, opacity=0, visible=False, border=ft.InputBorder.NONE,
             enable_interactive_selection=False, content_padding=0,
-            on_focus=lambda e: setattr(self, 'preview_focused', True),
-            on_blur=lambda e: setattr(self, 'preview_focused', False))
+            on_focus=self.on_preview_focus,
+            on_blur=self.blur_preview)
         button_style = ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=8), text_style=ft.TextStyle(size=13))
         self.preview_button = ft.OutlinedButton(SHOW_PREVIEW, on_click=self.toggle_preview,
             width=144, height=34, style=button_style)
@@ -53,37 +53,35 @@ class NormalPreview:
         self.preview_hint_offset = ft.Container()
         self.preview_hint_strip = ft.Container(ft.Row([self.preview_hint_offset, self.preview_hint], spacing=0),
             height=HINT_HEIGHT)
-        self.preview_listing = ft.Column([self.preview_hint_strip,
+        self.preview_listing = ft.Column([ft.Stack([self.preview_hint_strip, self.preview_target]),
             ft.Container(self.preview_heading, height=HEADING_HEIGHT,
             padding=ft.Padding.symmetric(horizontal=HEADING_PADDING), bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST),
             self.preview_list], spacing=0, visible=False)
         previous = self.page.on_keyboard_event
 
         async def route(event):
+            if event.key == 'Escape' and self.view.visible and self.folder_filter.is_open:
+                self.dismiss_folder_filter()
+                return
             if event.key == 'Escape' and self.preview_opening.button is not None:
-                self.close_preview()
+                self.close_preview(manual=True)
                 self.page.update()
                 return
             if not self.can_navigate():
-                if event.key == 'Escape' and self.view.visible and self.folder_filter.is_open:
-                    self.dismiss_folder_filter()
-                    return
                 if previous:
                     result = previous(event)
                     if inspect.isawaitable(result):
                         await result
                 return
             key = event.key.replace(' ', '')
-            if key in VERTICAL_KEYS:
-                if not self.preview_focused:
-                    await self.focus_preview()
+            if key == 'Escape' and self.preview_has_focus():
+                await self.toggle_preview()
+            elif key in VERTICAL_KEYS and self.preview_has_focus():
                 self.key_repeat.start(event)
                 await self.move_preview(event)
-            elif key in ('Enter', 'NumpadEnter') and self.preview_focused and self.preview_index is not None:
+            elif key in ('Enter', 'NumpadEnter') and self.preview_has_focus() and self.preview_index is not None:
                 self.key_repeat.stop()
                 await self.toggle_preview_check(self.preview_index)
-            elif key == 'Escape':
-                await self.toggle_preview()
 
         self.page.on_keyboard_event = route
 
@@ -93,11 +91,26 @@ class NormalPreview:
         await self.preview_at(index, scroll=True)
 
     def can_navigate(self):
-        return self.view.visible and self.preview_panel.visible and not self.busy()
+        return (self.view.visible and self.preview_panel.visible
+                and not self.busy() and not self.folder_filter.is_open)
+
+    def preview_has_focus(self):
+        return self.can_navigate() and self.preview_focused
+
+    async def on_preview_focus(self, event=None):
+        self.preview_focused = self.view.visible and self.preview_panel.visible
+
+    async def blur_preview(self, event=None):
+        self.preview_focused = False
+        self.key_repeat.stop()
 
     async def focus_preview(self):
         if self.can_navigate():
             await self.preview_target.focus()
+
+    async def retain_preview_focus(self):
+        if self.preview_has_focus():
+            await self.focus_preview()
 
     def track_preview_scroll(self, event):
         self.preview_offset, self.preview_viewport = event.pixels, event.viewport_dimension
@@ -125,6 +138,7 @@ class NormalPreview:
 
     def build_preview_rows(self, items):
         self.preview_rows, self.preview_paths = [], []
+        current_rows = self.preview_rows
         self.preview_path_cells, self.preview_name_cells, self.preview_checks = [], [], {}
 
         def columns(number, folder, name, date, check):
@@ -154,14 +168,15 @@ class NormalPreview:
             status = '（参照不可）' if meta.get('available') is False else ''
 
             async def select(event, index=index):
-                if self.can_navigate():
-                    await self.focus_preview()
+                if self.can_navigate() and self.preview_rows is current_rows:
                     await self.preview_at(index)
+                    await self.focus_preview()
 
             async def change(event, key=key):
-                if self.can_navigate():
-                    await self.set_row_check(self.preview_stock, key, bool(event.control.value))
+                if self.can_navigate() and self.preview_rows is current_rows:
                     await self.focus_preview()
+                    if self.can_navigate() and self.preview_rows is current_rows:
+                        await self.set_row_check(self.preview_stock, key, bool(event.control.value))
 
             checkbox = ft.Checkbox(value=original.value, disabled=original.disabled,
                                    tooltip=original.tooltip, on_change=change)
@@ -183,27 +198,28 @@ class NormalPreview:
             return
         if self.preview_panel.visible:
             if event is None or event.control is self.preview_close_button:
-                self.close_preview()
+                self.close_preview(manual=True)
                 self.page.update()
             return
         if event is not None and event.control is self.preview_close_button:
             return
-        self.preview_stock = self.tabs.selected_index == 1
-        items = self.items if self.preview_stock else self.results
+        is_stock = self.tabs.selected_index == 1
+        items = self.items if is_stock else self.results
         if not items:
             self.report_error('プレビューするPDFがありません')
             return
         self.close_folder_filter()
-        button = self.stack_preview_button if self.preview_stock else self.preview_button
+        button = self.stack_preview_button if is_stock else self.preview_button
         request = self.preview_opening.start(button)
         try:
             if not await self.preview_opening.ready(request):
                 return
-            if self.busy() or self.pending_selection:
+            if not self.view.visible or self.busy() or self.pending_selection:
                 self.preview_opening.finish()
                 self.page.update()
                 return
-            self.build_preview_rows(items)
+            self.preview_opening.finish()
+            self.show_preview(items, is_stock=is_stock)
         except asyncio.CancelledError:
             if self.preview_opening.finish(request):
                 self.page.update()
@@ -212,24 +228,47 @@ class NormalPreview:
             self.preview_opening.finish()
             self.report_error(f'プレビューを開けません：{exc}')
             return
+        self.auto_preview = True
+        await self.focus_preview()
+
+    def show_preview(self, items, *, is_stock, index=0):
         self.preview_opening.finish()
+        self.key_repeat.stop()
+        self.preview_stock = is_stock
+        self.preview_index = None
+        self.build_preview_rows(items)
         self.preview_panel.visible = self.preview_hint.visible = True
-        self.preview_divider.set_visible(True)
+        if not self.preview_divider.control.visible:
+            self.preview_divider.set_visible(True)
         self.preview_target.visible = True
         self.preview_button.content = HIDE_PREVIEW
         self.stack_preview_button.content = HIDE_PREVIEW
         self.preview_close_button.visible = True
-        self.tab_bar.disabled = self.result_actions.disabled = self.stock_actions.disabled = True
-        self.folder_button.disabled = True
         self.update_tab_actions()
         self.tab_content.visible = False
         self.preview_listing.visible = True
-        if self.on_preview_visibility:
-            self.on_preview_visibility(True)
-        await self.preview_at(0)
-        await self.focus_preview()
+        self.select_preview(index)
+        self.page.run_task(self.scroll_preview_to, self.preview_rows, index)
 
-    def close_preview(self):
+    def refresh_open_preview(self):
+        items = self.items if self.preview_stock else self.results
+        if not items:
+            self.close_preview()
+            return
+        current_path = self.preview_paths[self.preview_index]
+        index = next((i for i, item in enumerate(items) if item['path'] == current_path),
+                     min(self.preview_index, len(items) - 1))
+        self.show_preview(items, is_stock=self.preview_stock, index=index)
+
+    async def scroll_preview_to(self, rows, index):
+        if (self.preview_list.parent is not None and self.can_navigate()
+                and rows is self.preview_rows and index == self.preview_index):
+            self.preview_offset = index * ROW_HEIGHT
+            await self.preview_list.scroll_to(offset=self.preview_offset)
+
+    def close_preview(self, *, manual=False):
+        if manual:
+            self.auto_preview = False
         self.preview_opening.finish()
         if not self.preview_panel.visible:
             return
@@ -240,8 +279,6 @@ class NormalPreview:
         self.preview_button.content = SHOW_PREVIEW
         self.stack_preview_button.content = SHOW_PREVIEW
         self.preview_close_button.visible = False
-        self.tab_bar.disabled = self.result_actions.disabled = self.stock_actions.disabled = False
-        self.folder_button.disabled = False
         self.update_tab_actions()
         self.tab_content.visible = True
         self.preview_listing.visible = False
@@ -251,8 +288,6 @@ class NormalPreview:
         self.preview_path_cells, self.preview_name_cells, self.preview_checks = [], [], {}
         self.preview_list.controls = []
         self.clear_preview()
-        if self.on_preview_visibility:
-            self.on_preview_visibility(False)
 
     async def preview_at(self, index, *, scroll=False):
         if not self.can_navigate() or not self.preview_rows:
@@ -260,18 +295,21 @@ class NormalPreview:
         index = max(0, min(len(self.preview_rows) - 1, index))
         if index == self.preview_index:
             return
+        self.select_preview(index)
+        if scroll:
+            top = index * ROW_HEIGHT
+            viewport = self.preview_viewport or max(ROW_HEIGHT, (self.page.height or 800) - 300)
+            offset = max(0, min(top, max(self.preview_offset, top + ROW_HEIGHT - viewport)))
+            if offset != self.preview_offset:
+                self.preview_offset = offset
+                await self.preview_list.scroll_to(offset=offset)
+
+    def select_preview(self, index):
         if self.preview_index is not None:
             self.preview_rows[self.preview_index].bgcolor = None
         self.preview_index = index
         self.preview_rows[index].bgcolor = ft.Colors.SECONDARY_CONTAINER
         self.request_preview(self.preview_paths[index])
-        if scroll:
-            top = index * ROW_HEIGHT
-            viewport = self.preview_viewport or max(ROW_HEIGHT, (self.page.height or 800) - 330)
-            offset = max(0, min(top, max(self.preview_offset, top + ROW_HEIGHT - viewport)))
-            if offset != self.preview_offset:
-                self.preview_offset = offset
-                await self.preview_list.scroll_to(offset=offset)
 
     async def toggle_preview_check(self, index):
         key = path_key(self.preview_paths[index])

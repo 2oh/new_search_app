@@ -85,7 +85,7 @@ class ReferenceData:
         self.rows = [ft.Row([ft.Text(label, width=86, size=12),
             ft.Column([self.reference_labels[i], self.status[i]], spacing=0, expand=True)],
             vertical_alignment=ft.CrossAxisAlignment.START, spacing=2)
-            for i,label in enumerate(['図面ＰＤＦ：','構成部品表：','車両仕様　：'])]
+            for i,label in enumerate(['図面ＰＤＦ：','構成部品表：','旧車両仕様：'])]
         pdf_row, bom_row, specification_row = self.rows
         self.view = ft.Column([ft.Text('参照データ',size=12,weight=ft.FontWeight.BOLD),
             bom_row, specification_row, pdf_row], spacing=3)
@@ -126,7 +126,7 @@ class ReferenceData:
         pending = any(s['state']=='pending' for s in self.states)
         self.normal.sync_button.disabled = bool(self.normal.busy()) or current
         self.normal.sync_button.style = self.warning_style if pending else self.default_style
-        self.normal.sync_button.tooltip = '最新の配信データを取込済です' if current else '図面PDF・構成部品表・車両仕様の配信データを取得します'
+        self.normal.sync_button.tooltip = '最新の配信データを取込済です' if current else '図面PDF・構成部品表・旧車両仕様の配信データを取得します'
 
     def invalidate(self):
         self.generation += 1

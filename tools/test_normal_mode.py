@@ -110,7 +110,10 @@ async def run(root):
                     assert field.tooltip.tap_to_dismiss is False
                     assert field.tooltip.wait_duration.milliseconds == 800
                     assert field.tooltip.text_style.size == 16
-                    assert field.on_click is None and field.on_selection_change is not None
+                    assert field.on_selection_change is not None
+                for field in (normal.query, normal.exclude):
+                    assert field.on_click == normal.record_search_input and field.always_call_on_tap
+                assert composite.query.on_click is None and composite.exclude.on_click is None
                 assert not page.overlay
                 normal.focus = AsyncMock()
                 normal.query.value = 'F123'
@@ -157,6 +160,9 @@ async def run(root):
                 assert scope['reference_actions'].controls[0] is scope['data_settings_button']
                 assert scope['reference_actions'].controls[1].controls == [scope['data_sync_control'], scope['exit_button']]
                 assert scope['data_sync_control'].content is normal.sync_button
+                assert normal.status_slot.content is scope['message']
+                assert normal.toolbar.controls == [normal.status_slot, normal.toolbar_actions]
+                assert not scope['bom_status_slot'].visible
                 assert normal.search_button.height is None and scope['composite_mode'].search_button.height is None
                 mode_form = scope['mode_form']
                 assert mode_form.controls[0].controls[1].height == 48
@@ -165,7 +171,12 @@ async def run(root):
                 assert scope['excel_control_row'] not in mode_form.controls
                 scope['search_folder_field'].value = str(pdfs)
                 scope['output_folder_field'].value = str(Path(temp) / 'export')
-                assert not normal.results
+                assert not normal.results and not normal.preview_panel.visible
+                async def preview_takes_focus():
+                    await normal.preview_target.on_focus(None)
+
+                normal.preview_target.focus = AsyncMock(side_effect=preview_takes_focus)
+                normal.preview_list.scroll_to = AsyncMock()
                 normal.query.value = ' '
                 await normal.search()
                 assert normal.files is None
@@ -189,6 +200,43 @@ async def run(root):
                 await pending
                 normal.worker = original_worker
                 assert not normal.search_indicator.visible
+                assert normal.preview_panel.visible and normal.preview_index == 0
+                assert normal.preview_paths[0] == normal.results[0]['path']
+                normal.preview_target.focus.assert_awaited_once()
+                await page.on_keyboard_event(SimpleNamespace(key='Arrow Down'))
+                assert normal.preview_index == 1
+                await page.on_keyboard_event(SimpleNamespace(key='Enter'))
+                assert normal.selection == {logic.path_key(normal.preview_paths[1])}
+
+                # Explicitly returning to a field during a scan keeps it ready for editing.
+                await normal.preview_target.on_blur(None)
+                normal.preview_target.focus.reset_mock()
+                started_search.clear()
+                finish_search.clear()
+                with patch.object(normal, 'worker', held_worker):
+                    pending = asyncio.create_task(normal.search())
+                    await started_search.wait()
+                    normal.exclude.on_click(SimpleNamespace(control=normal.exclude))
+                    finish_search.set()
+                    await pending
+                assert normal.preview_panel.visible and normal.preview_index == 0
+                normal.preview_target.focus.assert_not_awaited()
+                await page.on_keyboard_event(SimpleNamespace(key='Arrow Down'))
+                assert normal.preview_index == 0
+
+                # Switching modes invalidates a pending search's results and focus request.
+                previous_results = normal.results
+                started_search.clear()
+                finish_search.clear()
+                with patch.object(normal, 'worker', held_worker):
+                    pending = asyncio.create_task(normal.search())
+                    await started_search.wait()
+                    normal.activate(False)
+                    normal.activate(True, focus=False)
+                    finish_search.set()
+                    await pending
+                assert normal.results is previous_results and not normal.preview_panel.visible
+                normal.preview_target.focus.assert_not_awaited()
                 # Exercise queued progress on the real UI worker, not from the worker thread.
                 release_progress = threading.Event()
                 def slow_progress(report):
@@ -269,8 +317,12 @@ async def run(root):
                 assert all(a is b for a,b in zip(saved_rows, normal.stack_table.rows))
                 assert normal.store.load() == normal.items and normal.pending_selection == 0
                 normal.query.value = 'no-such-pdf'
+                normal.preview_target.focus.reset_mock()
                 await normal.search()
+                normal.preview_target.focus.assert_not_awaited()
                 assert not normal.results and all(a is b for a,b in zip(saved_rows, normal.stack_table.rows))
+                assert not normal.preview_panel.visible and not normal.image.visible
+                assert normal.preview_index is None and not normal.preview_paths
                 normal.query.value = 'F123'
                 normal.exclude.value = 'AL'
                 await normal.search()
@@ -344,7 +396,7 @@ async def run(root):
                     await release.wait()
                     return {logic.path_key(selected[0]['path']): {'available': False}}
                 with patch('normal_mode.asyncio.to_thread', side_effect=delayed_metadata):
-                    activation = asyncio.create_task(normal.activate_async())
+                    activation = asyncio.create_task(normal.activate_async(normal.activation_generation))
                     await started.wait()
                     normal.activation_generation += 1
                     metadata_before = dict(normal.metadata)
@@ -413,9 +465,9 @@ async def run(root):
                 await normal.toggle_preview()
                 assert normal.preview_panel.visible and normal.preview_listing.visible and not normal.tab_content.visible
                 assert 'Esc 閉じる' in normal.preview_hint.value
-                assert normal.stock_actions.visible and normal.stock_actions.disabled
+                assert normal.stock_actions.visible and not normal.stock_actions.disabled
                 assert not normal.result_actions.visible
-                assert normal.folder_button.visible and normal.folder_button.disabled
+                assert normal.folder_button.visible and not normal.folder_button.disabled
                 assert normal.preview_close_button.visible
                 assert normal.preview_list.item_extent == normal.stack_table.data_row_height
                 assert all(row.height == normal.stack_table.data_row_height for row in normal.preview_rows)
@@ -425,7 +477,7 @@ async def run(root):
                 assert normal.preview_hint_strip.content.controls[1] is normal.preview_hint
                 assert normal.toolbar_actions.controls == [normal.result_actions, normal.stock_actions]
                 assert all(c.style == scope['BUTTON_STYLE_SECONDARY'] for c in normal.stock_actions.controls[:3])
-                assert scope['header_gestures'].on_tap and scope['mode_form'].disabled
+                assert scope['header_gestures'].on_tap and not scope['mode_form'].disabled
                 assert not scope['exit_button'].disabled and not scope['reference_actions'].disabled
                 assert normal.preview_index == 0 and normal.preview_panel.width >= 350
                 old_panel = max(350, page.width * .40)
@@ -442,7 +494,7 @@ async def run(root):
                 assert normal.preview_heading.controls[1].width == normal.preview_heading.controls[2].width
                 assert all(cell.width == normal.preview_heading.controls[1].width
                            for cell in normal.preview_path_cells + normal.preview_name_cells)
-                assert normal.preview_listing.controls[0] is normal.preview_hint_strip
+                assert normal.preview_listing.controls[0].controls == [normal.preview_hint_strip, normal.preview_target]
                 assert normal.preview_hint_strip.height == normal.tab_content.controls[0].padding.top
                 assert normal.preview_panel.margin.top == normal.preview_hint_strip.height
                 assert normal.preview_listing.controls[1].height == normal.result_table.heading_row_height
@@ -484,7 +536,11 @@ async def run(root):
                 normal.preview_focused = False
                 normal.preview_target.focus.reset_mock()
                 await page.on_keyboard_event(SimpleNamespace(key='Arrow Down'))
-                normal.preview_target.focus.assert_awaited_once()
+                normal.preview_target.focus.assert_not_awaited()
+                assert normal.preview_index == 0
+                await normal.preview_target.on_focus(None)
+                normal.preview_list.scroll_to.reset_mock()
+                await page.on_keyboard_event(SimpleNamespace(key='Arrow Down'))
                 assert normal.preview_index == 1 and normal.preview_rows[0].bgcolor is None
                 normal.preview_list.scroll_to.assert_awaited_once_with(offset=normal.preview_list.item_extent)
                 normal.preview_focused = True
@@ -507,11 +563,13 @@ async def run(root):
                 assert scope['header_gestures'].on_tap and not scope['mode_form'].disabled
                 normal.tabs.selected_index = 0
                 normal.query.value = 'F123'
-                await normal.search()
+                normal.query.focus = AsyncMock()
+                normal.preview_target.focus = AsyncMock(side_effect=preview_takes_focus)
+                await normal.query.on_submit(SimpleNamespace(control=normal.query))
                 # An already stocked PDF remains ineligible for a second addition.
-                await normal.toggle_preview()
                 assert normal.preview_panel.visible
-                assert normal.result_actions.visible and normal.result_actions.disabled and normal.folder_button.visible
+                normal.preview_target.focus.assert_awaited_once()
+                assert normal.result_actions.visible and not normal.result_actions.disabled and normal.folder_button.visible
                 assert normal.preview_heading.controls[-1].content.controls[1].content.value == '0'
                 key = logic.path_key(normal.preview_paths[0])
                 assert normal.preview_checks[key].disabled
@@ -521,6 +579,35 @@ async def run(root):
                 normal.preview_focused = True
                 await page.on_keyboard_event(SimpleNamespace(key='Enter'))
                 assert key not in normal.selection
+                await normal.preview_target.on_blur(None)
+                held_sequence = normal.key_repeat.sequence - 1
+                with patch.object(normal.key_repeat, 'move', new_callable=AsyncMock) as repeated:
+                    await normal.key_repeat.run(SimpleNamespace(key='Arrow Down'), held_sequence, lambda: True)
+                    repeated.assert_not_awaited()
+                normal.exclude.value = 'AL'
+                assert not await scope['input_focus'].restore_preferred_focus()
+                await page.on_keyboard_event(SimpleNamespace(key='Enter'))
+                normal.exclude.focus = AsyncMock()
+                async def preview_loses_focus_after_first_request():
+                    await preview_takes_focus()
+                    await normal.preview_target.on_blur(None)
+
+                # The native focus request can be followed by blur as the list refreshes.
+                focus_requests = iter((preview_loses_focus_after_first_request, preview_takes_focus))
+
+                async def deliver_focus_event():
+                    await next(focus_requests)()
+
+                normal.preview_target.focus = AsyncMock(side_effect=deliver_focus_event)
+                await normal.exclude.on_submit(SimpleNamespace(control=normal.exclude))
+                normal.exclude.focus.assert_awaited_once()
+                assert normal.preview_panel.visible and len(normal.preview_paths) == 2
+                assert normal.preview_index == 0 and normal.preview_paths[0] == normal.results[0]['path']
+                assert normal.preview_target.focus.await_count == 2
+                await page.on_keyboard_event(SimpleNamespace(key='Arrow Down'))
+                assert normal.preview_index == 1
+                normal.preview_target.focus = AsyncMock(side_effect=preview_takes_focus)
+                normal.exclude.value = ''
                 # Changing tabs and opening and closing repeatedly must keep
                 # the normal and preview controls under their original parent.
                 for index in range(20):
@@ -540,9 +627,8 @@ async def run(root):
                     assert normal.folder_button.visible
                     assert normal.result_actions.visible == (index % 2 == 0)
                     assert normal.stock_actions.visible == (index % 2 == 1)
-                await normal.toggle_preview()
                 await normal.search()
-                assert not normal.preview_panel.visible
+                assert normal.preview_panel.visible and normal.preview_focused
                 scope['set_pdf_action_processing'](True)
                 before = list(normal.items)
                 await normal.commit([])

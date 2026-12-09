@@ -5,6 +5,7 @@
 import flet as ft
 import flet_datatable2 as dt2
 import pandas as pd
+from bom_names import assemble_names
 import os
 import json
 import re
@@ -30,7 +31,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.36"
+APP_VERSION = "v1.4.37"
 PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -512,7 +513,11 @@ def get_quantity_colors(file_path: str, sheet_name: str, header_row_index: int, 
 
 # ========= Excel抽出処理 =========
 def extract_data_from_excel(file_path: str, sheet_name: str, detected_columns: dict, header_row_index: int):
-    df = pd.read_excel(file_path, sheet_name=sheet_name, header=header_row_index)
+
+    if not isinstance(file_path, pd.ExcelFile):
+        with pd.ExcelFile(file_path) as reader:
+            return extract_data_from_excel(reader, sheet_name, detected_columns, header_row_index)
+    df = file_path.parse(sheet_name, header=header_row_index)
 
     col_items = []
     for key in ["品番", "PG名", "品名", "材料", "数量"]:
@@ -556,67 +561,9 @@ def extract_data_from_excel(file_path: str, sheet_name: str, detected_columns: d
 
     name_idx = find_name_block_indices(cols)
     if name_idx:
-        def clean_name_value(value) -> str:
-            if pd.isna(value):
-                return ""
-
-            s = str(value).strip()
-
-            if s == "" or s.lower() in ("nan", "none"):
-                return ""
-
-            return s
-
-        def join_name_parts(parts: list[str]) -> str:
-            return " ".join(p for p in parts if p).strip()
-
-        # 品名列が1列だけの場合は、今まで通りその列の値を品名にする
-        if len(name_idx) == 1:
-            first_col = df.columns[name_idx[0]]
-            sub_df["品名"] = df[first_col].apply(clean_name_value)
-
-        # 品名列が2列以上ある場合は、
-        # 1列目を「大品名」としてWK保持し、2列目以降のみの行に引き継ぐ
-        else:
-            first_name_col = df.columns[name_idx[0]]
-            detail_name_cols = [df.columns[i] for i in name_idx[1:]]
-
-            current_major_name = ""
-            item_names = []
-
-            for idx, row in df.iterrows():
-                major_name = clean_name_value(row.get(first_name_col, ""))
-                detail_parts = [
-                    clean_name_value(row.get(col, ""))
-                    for col in detail_name_cols
-                ]
-                detail_name = join_name_parts(detail_parts)
-
-                # 品名1列目に値があれば、数量の有無に関係なくWK大品名を更新する
-                if major_name:
-                    current_major_name = major_name
-
-                if major_name and detail_name:
-                    # 同じ行に1列目・2列目両方がある場合は2段表示にする
-                    item_name = "\n".join([major_name, detail_name])
-
-                elif major_name:
-                    # 1列目のみの通常行
-                    item_name = major_name
-
-                elif detail_name:
-                    # 2列目以降のみの行は、直近の大品名を前に付けて2段表示にする
-                    if current_major_name:
-                        item_name = "\n".join([current_major_name, detail_name])
-                    else:
-                        item_name = detail_name
-
-                else:
-                    item_name = ""
-
-                item_names.append(item_name)
-
-            sub_df["品名"] = item_names
+        workbook = file_path.book
+        worksheet = workbook[sheet_name] if hasattr(workbook, 'worksheets') else None
+        sub_df["品名"] = assemble_names(df, detected_columns, name_idx, worksheet, header_row_index)
 
     else:
         name_like_cols = [c for c in df.columns if "品名" in str(c)]
@@ -1015,8 +962,18 @@ def main(page: ft.Page):
         ]
         # The top folder field ends at the same point as the entry fields, before the action buttons.
         mode_form.width = normal_mode.root_display.width + mode_action_gap + mode_action_width
-        composite_mode.resize_filter_row(normal_mode.root_display.width)
+        composite_mode.resize_filter_row(normal_mode.root_display.width, mode_dropdown.width + mode_form.spacing)
         set_excel_ui_enabled(bom_active)
+
+        status_slot = (bom_status_slot if bom_active else
+                       composite_mode.status_slot if composite_active else normal_mode.status_slot)
+        for slot in (bom_status_slot, normal_mode.status_slot, composite_mode.status_slot):
+            if slot is not status_slot:
+                slot.content = None
+        message.max_lines = None if bom_active else 2
+        message.overflow = None if bom_active else ft.TextOverflow.ELLIPSIS
+        status_slot.content = message
+        bom_status_slot.visible = bom_active
 
         composite_mode.activate(composite_active)
         reference_data.set_mode(mode_dropdown.value)
@@ -1054,6 +1011,7 @@ def main(page: ft.Page):
         weight=ft.FontWeight.BOLD,
         color=ft.Colors.PRIMARY,
     )
+    bom_status_slot = ft.Container()
     
     table = dt2.DataTable2(
         columns=[ft.DataColumn(ft.Text("抽出結果"))],
@@ -3693,12 +3651,9 @@ def main(page: ft.Page):
         if composite_mode.can_navigate():
             await composite_mode.focus_navigation()
             return True
-        if normal_mode.can_navigate():
-            await normal_mode.focus_preview()
-            return True
         return False
 
-    composite_mode.on_preview_visibility = normal_mode.on_preview_visibility = lock_preview_controls
+    composite_mode.on_preview_visibility = lock_preview_controls
     bom_preview.bind_keyboard()
     input_focus.restore_preferred_focus = restore_preview_focus
     composite_mode.search_button.style = BUTTON_STYLE_PRIMARY
@@ -3779,7 +3734,7 @@ def main(page: ft.Page):
 
                 ft.Divider(height=1),
 
-                message,
+                bom_status_slot,
             ],
             spacing=8,
         ),
@@ -3834,7 +3789,7 @@ def main(page: ft.Page):
     def on_page_resize(e):
         normal_mode.resize_settings()
         mode_form.width = normal_mode.root_display.width + mode_action_gap + mode_action_width
-        composite_mode.resize_filter_row(normal_mode.root_display.width)
+        composite_mode.resize_filter_row(normal_mode.root_display.width, mode_dropdown.width + mode_form.spacing)
         if mode_dropdown.value == "PDFファイル名":
             normal_mode.resize()
             page.update()

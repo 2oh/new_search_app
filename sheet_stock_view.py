@@ -35,10 +35,10 @@ class SheetStockView:
         self.add_button = ft.Button('シートをストックへ追加', on_click=self.add, style=button_style)
         self.export_button = ft.Button('シートをExcel出力', on_click=self.export, style=button_style)
         self.remove_button = ft.TextButton('選択シートを削除', on_click=self.confirm_remove)
-        self.toolbar = ft.Row([ft.Container(expand=True),
+        self.toolbar = ft.Row([
             ft.Button('全選択', on_click=lambda e: self.select_all(True), style=selection_style),
             ft.Button('全解除', on_click=lambda e: self.select_all(False), style=selection_style),
-            self.add_button, self.remove_button, self.export_button], height=TOOLBAR_HEIGHT, spacing=8)
+            self.add_button, self.remove_button, self.export_button], height=TOOLBAR_HEIGHT, spacing=8, visible=False)
         self.heading = ft.Container(height=36, padding=6, bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST)
         headings = ('項番', 'フォルダ', 'Excel名', 'シート名', '更新日時', '選択', '一致明細')
         labels = [ft.Text(title, size=13) for title in headings]
@@ -46,7 +46,7 @@ class SheetStockView:
         self.last_heading = labels[6]
         self.heading.content = self.columns(labels)
         self.list = ft.ListView(expand=True, spacing=0, build_controls_on_demand=True)
-        self.view = ft.Column([self.toolbar, self.heading, self.list], expand=True, spacing=TOOLBAR_SPACING, visible=False,
+        self.view = ft.Column([self.heading, self.list], expand=True, spacing=TOOLBAR_SPACING, visible=False,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.update_tabs()
 

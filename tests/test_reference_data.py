@@ -79,6 +79,7 @@ class ReferenceTests(unittest.IsolatedAsyncioTestCase):
         assert not normal.sync_button.disabled
         panel.set_mode('構成部品表')
         pdf_row, bom_row, specification_row = panel.rows
+        assert specification_row.controls[0].value == '旧車両仕様：'
         assert [row for row in panel.view.controls[1:] if row.visible] == [bom_row, pdf_row]
         assert panel.texts[1].value == '原本直接参照'
         assert panel.status[1].value == '選択したExcelを直接読み込む'

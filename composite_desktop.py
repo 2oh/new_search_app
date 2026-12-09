@@ -1,4 +1,5 @@
-"""Open a source sheet read-only in a separate Excel instance."""
+"""Open a source sheet for interactive Excel editing."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -34,22 +35,63 @@ def create_sheet_shortcut(path, sheet_name, directory):
         pythoncom.CoUninitialize()
 
 
+def find_open_workbook(path, pythoncom, client):
+    target = os.path.normcase(str(path))
+    try:
+        active = client.GetActiveObject('Excel.Application')
+        for book in active.Workbooks:
+            if os.path.normcase(book.FullName) == target:
+                return book
+    except (pythoncom.com_error, AttributeError):
+        pass
+
+    # Excel publishes workbook monikers even when another instance owns the
+    # application entry. Bind only to a workbook already present in the ROT.
+    running = pythoncom.GetRunningObjectTable()
+    context = pythoncom.CreateBindCtx(0)
+    for moniker in running.EnumRunning():
+        try:
+            if os.path.normcase(moniker.GetDisplayName(context, None)) != target:
+                continue
+            book = client.Dispatch(running.GetObject(moniker).QueryInterface(pythoncom.IID_IDispatch))
+            if os.path.normcase(book.FullName) == target:
+                return book
+        except (pythoncom.com_error, AttributeError):
+            # A workbook can close between enumeration and lookup.
+            continue
+    return None
+
+
 def open_sheet(path, sheet_name):
-    if not Path(path).is_file():
+    path = Path(path).resolve()
+    if not path.is_file():
         raise FileNotFoundError(f'元Excelが見つかりません：{path}')
     import pythoncom
     import win32com.client
     pythoncom.CoInitialize()
-    app = book = sheet = None
+    new_app = app = book = sheet = None
     try:
-        app = win32com.client.DispatchEx('Excel.Application')
-        app.AutomationSecurity = 3
-        app.EnableEvents = False
-        book = app.Workbooks.Open(str(Path(path).resolve()), UpdateLinks=0, ReadOnly=True)
+        book = find_open_workbook(path, pythoncom, win32com.client)
+        if book is None:
+            new_app = app = win32com.client.DispatchEx('Excel.Application')
+            app.Visible = True
+            app.DisplayAlerts = True
+            previous_security, previous_events = app.AutomationSecurity, app.EnableEvents
+            try:
+                app.AutomationSecurity = 3
+                app.EnableEvents = False
+                book = app.Workbooks.Open(str(path), UpdateLinks=0, ReadOnly=False, Notify=True)
+            finally:
+                app.AutomationSecurity = previous_security
+                app.EnableEvents = previous_events
+        else:
+            app = book.Application
         sheet = book.Worksheets(sheet_name)
+        book.Activate()
         sheet.Activate()
         app.Visible = True
-        app.UserControl = True
+        if new_app is not None:
+            app.UserControl = True
         app.WindowState = -4137
         import ctypes
         from ctypes import wintypes
@@ -59,13 +101,11 @@ def open_sheet(path, sheet_name):
         user32.ShowWindow(app.Hwnd, 3)
         user32.SetForegroundWindow(app.Hwnd)
     except Exception:
-        if book is not None:
-            book.Close(False)
-        if app is not None:
-            app.Quit()
+        if new_app is not None and book is None:
+            new_app.Quit()
         raise
     finally:
-        sheet = book = app = None
+        sheet = book = app = new_app = None
         pythoncom.CoUninitialize()
 
 

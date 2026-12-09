@@ -8963,7 +8963,92 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 
 
 
+2026/12/9
 
+【v1.4.37 PDF検索と仕様条件・品名見出しの改善】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.37
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+1. PDFファイル名で 123 を検索する。
+   先頭の図面が開く。検索欄で再検索でき、一覧をクリックすると上下で移動、Enterでチェックできる。
+   プレビューを閉じて検索し直すと一覧は全幅のまま。0件検索に前の図面は残らない。
+
+2. 「構成部品表（全体）と仕様」で各条件を開く。
+   架装種別とASSY種別を個別に選択でき、旧車両仕様を選択可、新車両仕様は押下不可。
+   条件設定済みのボタンとメッセージの位置を確認する。
+
+3. 使用ASSYの車番からテスト用Excelを開く。
+   指定シートが選ばれ、編集できる状態を確認する。
+
+4. 品名だけの括弧付き見出し・太字見出しがあるテスト用シートを抽出する。
+   次の品名空白行まで親見出しが付き、それ以降は付かない。
+   新バッチで同じExcelを取り込み、配信DB取得後の全体検索で親見出しを検索する。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログや、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "fix: improve drawing search and specification filters"
+git push -u origin codex/ui-v1.4.37
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.37
+git push origin main
+git tag --list v1.4.37
+git ls-remote --tags origin refs/tags/v1.4.37
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.37 -m "Release v1.4.37"
+git push origin v1.4.37
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1437-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.37).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.37を確認する。
+
+【6．バッチ作成と通し確認】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_db_update.py
+$LASTEXITCODE
+
+終了コード0を確認して、合成データでテストする。
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/test_db_update_bundle.py
+$LASTEXITCODE
+
+【7．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.37).exe
+・RELEASE_NOTES.txt、COMPOSITE_SETUP.md
+・dist\db_update の更新バッチ一式（作成は tools/build_db_update.py、合成データ検証は tools/test_db_update_bundle.py）
+構成部品表バッチの初回は変更のないExcelも再取込する。配信後にアプリで最新データを取得する。
 
 
 

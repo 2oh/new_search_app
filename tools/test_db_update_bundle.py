@@ -46,6 +46,7 @@ def prepare_data(install):
         worksheet = workbook.active
         worksheet.title = '組立'
         worksheet.append(['品番', 'PG名', '品名', '数量'])
+        worksheet.append([None, None, '（親見出し）', None])
         worksheet.append(['00123', 'PG1', 'テスト品', 1])
         workbook.save(bom / '0001 部品表.xlsx')
     finally:
@@ -103,7 +104,7 @@ def run(bundle, legacy_bom_exe=None):
         command('manual_db_update.cmd', contains=b'PDF=0 BOM=0 Specification=0')
         if legacy_bom_exe:
             new_logs = set((install / 'logs/bom').glob('*.log')) - old_logs
-            assert len(new_logs) == 1 and '取込 0件／変更なし 1件' in next(iter(new_logs)).read_text(encoding='utf-8')
+            assert len(new_logs) == 1 and '取込 1件／変更なし 0件' in next(iter(new_logs)).read_text(encoding='utf-8')
 
         for job, manifest, sync in JOBS:
             assert list((install / 'logs' / ('pdf' if job == 'pdf_index' else job)).glob('*.log'))
@@ -119,6 +120,7 @@ def run(bundle, legacy_bom_exe=None):
             assert not original.exists(), original
 
         with pdf_catalog.connect(install / 'storage/bom.sqlite', True) as database:
+            assert database.execute('SELECT name FROM parts').fetchone()[0] == '（親見出し）\nテスト品'
             assert database.execute("SELECT name FROM sqlite_master WHERE name='assy_aliases'").fetchone() is None
         assert composite_catalog.load_assy_aliases(base / 'client-bom.sqlite') == {'組立': '台枠'}
         inventory = load_workbook(share / 'ASSY名一覧.xlsx', read_only=True)

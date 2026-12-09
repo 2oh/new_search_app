@@ -29,6 +29,9 @@ HIDE_PDF_PREVIEW = 'PDFプレビューを閉じる'
 PDF_CANDIDATE_HEIGHT = 44
 PART_RESULT_LIMIT = 200
 SHEET_RESULT_LIMIT = 100
+VEHICLE_FILTER = r'[0-9０-９,，、\s]'
+DATE_FILTER = r'[0-9０-９WＷ\-－\s]'
+HALFWIDTH_INPUT = str.maketrans('０１２３４５６７８９，－Ｗ　', '0123456789,-W ')
 
 
 def folder_filter_labels(folders):
@@ -84,26 +87,33 @@ class CompositeMode(CompositeRows):
         self.refresh_index_label()
         self.query = ft.TextField(label='検索文字列', hint_text=INCLUDE_HINT, expand=True, on_submit=self.search)
         self.exclude = ft.TextField(label='除く文字列', hint_text=EXCLUDE_HINT, expand=True, on_submit=self.search)
-        self.search_pdf_names = ft.Checkbox(label='PDFファイル名からも検索', value=False, width=214)
+        self.search_pdf_names = ft.Checkbox(label='PDFファイル名からも検索', value=False, width=200)
         self.progress = ft.ProgressBar(value=None, visible=False, width=140)
         self.search_button = ft.Button('検索', width=76, on_click=self.search)
         self.clear_button = ft.OutlinedButton('条件クリア', on_click=self.clear_conditions)
-        self.ids = ft.TextField(label='車番', hint_text='9999', width=170, on_submit=self.search)
+        self.ids = ft.TextField(label='車番', hint_text='0001, 1002',
+                                input_filter=ft.InputFilter(allow=True, regex_string=VEHICLE_FILTER),
+                                on_change=self.normalize_filter_input, on_submit=self.search)
+        date_filter = ft.InputFilter(allow=True, regex_string=DATE_FILTER)
         self.start = ft.TextField(label='更新日・開始', hint_text='YYYY-MM-DD', tooltip='元Excelの更新日・開始',
                                   text_size=13, content_padding=ft.Padding.symmetric(horizontal=6, vertical=10),
-                                  on_submit=self.search)
+                                  input_filter=date_filter, on_change=self.normalize_filter_input, on_submit=self.search)
         self.end = ft.TextField(label='更新日・終了', hint_text='YYYY-MM-DD', tooltip='元Excelの更新日・終了',
                                 text_size=13, content_padding=ft.Padding.symmetric(horizontal=6, vertical=10),
-                                on_submit=self.search)
+                                input_filter=date_filter, on_change=self.normalize_filter_input, on_submit=self.search)
         self.specification = SpecificationFilters(self, self.specification_database)
         self.condition_controls = {}
-        self.conditions_button = ft.OutlinedButton('条件設定', on_click=self.open_conditions, width=160)
+        self.folder_filter_button = ft.OutlinedButton('架装種別', on_click=self.choose_folders, width=108)
+        self.assy_filter_button = ft.OutlinedButton('ASSY種別', on_click=self.choose_sheets, width=144)
+        self.conditions_button = ft.OutlinedButton('旧車両仕様', on_click=self.open_conditions, width=164)
+        self.new_specification_button = ft.OutlinedButton('新車両仕様', disabled=True, width=164)
         self.conditions_active_style = ft.ButtonStyle(
             bgcolor={ft.ControlState.DEFAULT: ft.Colors.AMBER_400, ft.ControlState.HOVERED: ft.Colors.AMBER_300},
-            color=ft.Colors.BLACK, padding=ft.Padding.symmetric(horizontal=8, vertical=4))
-        self.filter_actions = ft.Row([self.conditions_button, self.search_pdf_names], spacing=6)
-        self.filters = ft.Container(ft.Row([self.ids, self.start, self.end, self.filter_actions], spacing=6,
-                                           wrap=True, alignment=ft.MainAxisAlignment.END))
+            color=ft.Colors.BLACK)
+        self.filter_fields = ft.Row([self.ids, self.start, self.end, self.search_pdf_names], spacing=6, wrap=True)
+        self.filter_actions = ft.Row([self.folder_filter_button, self.assy_filter_button,
+                                      self.conditions_button, self.new_specification_button], spacing=6, wrap=True)
+        self.filters = ft.Container(ft.Column([self.filter_fields, self.filter_actions], spacing=6))
         self.resize_filter_row(400)
         self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude])], spacing=6, expand=True)
         self.preview_button = ft.OutlinedButton(SHOW_PDF_PREVIEW, on_click=self.toggle_preview, width=144, height=34,
@@ -126,8 +136,10 @@ class CompositeMode(CompositeRows):
             ft.Button('選択を反転', on_click=self.invert_selection, style=selection_style),
             self.add_button, self.remove_button, self.export_button]
         self.toolbar_actions = ft.Row(self.list_actions.copy(),
-            alignment=ft.MainAxisAlignment.END, expand=True, wrap=True)
-        self.toolbar = ft.Row([self.toolbar_actions], height=TOOLBAR_HEIGHT, spacing=8)
+            alignment=ft.MainAxisAlignment.END, wrap=True)
+        self.status_slot = ft.Container(expand=True, alignment=ft.Alignment.CENTER_LEFT)
+        self.toolbar = ft.Row([self.status_slot, self.toolbar_actions, self.sheet_stock.toolbar],
+                              height=TOOLBAR_HEIGHT, spacing=8)
         self.list = ft.ListView(expand=True, spacing=0, build_controls_on_demand=True)
         self.image = ft.Image(src='', fit=ft.BoxFit.CONTAIN, width=400, expand=True, visible=False)
         self.preview_label = ft.Text('↑↓または行クリックで表示する部品を選べます', color=ft.Colors.PRIMARY, selectable=True)
@@ -239,27 +251,26 @@ class CompositeMode(CompositeRows):
         return cleared
 
     async def choose_folders(self, event=None):
-        await self.choose('folders', '対象架装種別')
+        await self.choose('folders', '架装種別')
 
     async def choose_sheets(self, event=None):
-        await self.choose('sheets', '対象ASSY')
+        await self.choose('sheets', 'ASSY種別')
 
-    def resize_filter_row(self, right_edge):
-        vehicle_width, date_width, button_width = 62, 91, 136
-        gaps = 3 * self.filters.content.spacing
-        checkbox_space = self.search_pdf_names.width + self.filter_actions.spacing
-        minimum = vehicle_width + 2 * date_width + button_width + gaps + checkbox_space
-        # The filter row can extend past the search inputs on narrow windows.
-        right_edge = max(minimum, right_edge)
-        indent = min(210, max(0, right_edge - minimum))
-        spare = max(0, right_edge - indent - minimum)
-        self.filters.width = right_edge
-        self.filters.padding = ft.Padding.only(left=indent)
-        self.ids.width = vehicle_width + min(58, int(spare / 5))
-        self.start.width = self.end.width = date_width + min(54, int(spare / 4))
-        self.conditions_button.width = max(button_width, right_edge - indent - self.ids.width
-                                           - 2 * self.start.width - gaps - checkbox_space)
-        self.filter_actions.width = self.conditions_button.width + checkbox_space
+    def normalize_filter_input(self, event):
+        field = event.control
+        normalized = field.value.translate(HALFWIDTH_INPUT)
+        if normalized != field.value:
+            field.value = normalized
+            field.update()
+
+    def resize_filter_row(self, right_edge, left_edge=0):
+        vehicle_width, date_width = 130, 150
+        field_width = vehicle_width + 2 * date_width + self.search_pdf_names.width + 3 * self.filter_fields.spacing
+        action_width = sum(button.width for button in self.filter_actions.controls) + 3 * self.filter_actions.spacing
+        self.filters.width = max(right_edge, left_edge + max(field_width, action_width))
+        self.filters.padding = ft.Padding.only(left=left_edge)
+        self.ids.width = vehicle_width + min(60, self.filters.width - left_edge - field_width)
+        self.start.width = self.end.width = date_width
 
     def open_conditions(self, event=None):
         if self.normal.busy() or self.preview_panel.visible:
@@ -287,10 +298,9 @@ class CompositeMode(CompositeRows):
             dismissed()
             self.page.pop_dialog()
 
-        rows = [field_row('folders', '対象架装種別', self.choose_folders),
-                field_row('sheets', '対象ASSY', self.choose_sheets), ft.Divider()]
+        rows = []
         if not has_specification:
-            rows.append(ft.Text('仕様DB未取得。配信後に「最新データ取得」を実行してください。', size=12))
+            rows.append(ft.Text('旧車両仕様のDBは未取得です。配信後に「最新データ取得」を実行してください。', size=12))
         fields = specification_catalog.FIELDS
         display_order = dict.fromkeys(('customer', 'maker', 'model', 'emissions', 'model_code', *fields))
         rows.extend(field_row(field, fields[field], specification_handler(field), disabled=not has_specification)
@@ -298,9 +308,9 @@ class CompositeMode(CompositeRows):
         self.refresh_filter_labels()
         width = min(1100, max(420, (self.page.width or 1400) - 140))
         height = min(620, max(210, (self.page.height or 800) - 210))
-        self.page.show_dialog(ft.AlertDialog(modal=True, title=ft.Text('条件設定'), on_dismiss=dismissed,
+        self.page.show_dialog(ft.AlertDialog(modal=True, title=ft.Text('旧車両仕様'), on_dismiss=dismissed,
             content=ft.Column(rows, width=width, height=height, spacing=6, scroll=ft.ScrollMode.AUTO),
-            actions=[ft.TextButton('絞り込みをクリア', on_click=self.clear_filter_choices),
+            actions=[ft.TextButton('絞り込みをクリア', on_click=self.clear_specification_choices),
                      ft.Button('閉じる', on_click=close)]))
 
     def clear_conditions(self, event=None):
@@ -316,28 +326,32 @@ class CompositeMode(CompositeRows):
             return
         self.folders.clear()
         self.sheets.clear()
+        self.clear_specification_choices()
+
+    def clear_specification_choices(self, event=None):
+        if self.normal.busy() or self.preview_panel.visible:
+            return
         self.specification.clear()
         self.refresh_filter_labels()
         self.page.update()
 
     def refresh_filter_labels(self):
-        fields = {'folders': self.folders, 'sheets': self.sheets, **self.specification.selected}
-        count = sum(bool(values) for values in fields.values())
-        self.conditions_button.content = f'条件設定（{count}項目）' if count else '条件設定'
-        self.conditions_button.style = self.conditions_active_style if count else None
+        fields = self.specification.selected
+        self.folder_filter_button.style = self.conditions_active_style if self.folders else None
+        self.assy_filter_button.style = self.conditions_active_style if self.sheets else None
+        self.conditions_button.style = self.conditions_active_style if fields else None
         for key, labels in self.condition_controls.items():
             values = fields.get(key, set())
-            label_sources = folder_filter_labels(values) if key == 'folders' else {value: {value} for value in values}
 
-            def remove(event, field=key, choice_set=values, sources=label_sources, value=None):
-                choice_set.difference_update(sources[value])
+            def remove(event, field=key, choice_set=values, value=None):
+                choice_set.discard(value)
                 if not choice_set:
                     self.specification.selected.pop(field, None)
                 self.refresh_filter_labels()
                 self.page.update()
             labels.controls = [ft.Chip(label=ft.Text(value or '（直下）', size=13),
                 on_delete=lambda e, value=value, remove=remove: remove(e, value=value))
-                for value in specification_catalog.sort_options(key, label_sources)]
+                for value in specification_catalog.sort_options(key, values)]
             labels.visible = bool(values)
 
     async def choose(self, attribute, title):
@@ -393,8 +407,10 @@ class CompositeMode(CompositeRows):
         try:
             model = await self.ensure_catalog()
             conditions = dict(contains=self.query.value or '', excludes=self.exclude.value or '',
-                              folders=set(self.folders), sheets=set(self.sheets), ids=self.ids.value or '',
-                              start=self.start.value or '', end=self.end.value or '')
+                              folders=set(self.folders), sheets=set(self.sheets),
+                              ids=(self.ids.value or '').translate(HALFWIDTH_INPUT),
+                              start=(self.start.value or '').translate(HALFWIDTH_INPUT),
+                              end=(self.end.value or '').translate(HALFWIDTH_INPUT))
             if self.specification.selected:
                 selected = {field: set(values) for field, values in self.specification.selected.items()}
                 conditions['vehicles'] = await asyncio.to_thread(
@@ -503,7 +519,8 @@ class CompositeMode(CompositeRows):
         self.active_tab = self.tabs.selected_index = index
         self.update_clear_stock_action()
         self.sheet_stock.view.visible = index >= 2
-        self.toolbar.visible = self.body.visible = index < 2
+        self.sheet_stock.toolbar.visible = index >= 2
+        self.toolbar_actions.visible = self.body.visible = index < 2
 
     def show_sheets(self, in_stock):
         self.close_preview()
@@ -827,12 +844,12 @@ class CompositeMode(CompositeRows):
     async def open_occurrence(self, occurrence):
         if self.normal.busy():
             return
-        self.normal.set_busy(True, '元Excelを読み取り専用で開いています…')
+        self.normal.set_busy(True, '元Excelを開いています…')
         self.page.update()
         try:
             shortcut = await asyncio.to_thread(create_sheet_shortcut, occurrence['path'], occurrence['sheet'], self.launch_directory.name)
             await self.launcher.launch_url(shortcut.as_uri(), mode=ft.LaunchMode.EXTERNAL_APPLICATION)
-            self.message('元Excelの指定シートを読み取り専用で開く要求を送りました')
+            self.message('元Excelの指定シートを開く要求を送りました')
         except Exception as exc:
             self.message(f'元Excelを開けません：{exc}')
         finally:

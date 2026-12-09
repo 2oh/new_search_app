@@ -56,17 +56,28 @@ async def exercise(scope, destination):
     assert mode_form.controls[0].controls[1].controls == [composite.progress, composite.search_button]
     assert len(mode_form.controls[0].controls) == 2
     assert composite.search_pdf_names.label == 'PDFファイル名からも検索' and not composite.search_pdf_names.value
-    assert composite.filter_actions.controls == [composite.conditions_button, composite.search_pdf_names]
-    assert filters.content.alignment == ft.MainAxisAlignment.END
+    assert filters.content.controls == [composite.filter_fields, composite.filter_actions]
+    assert composite.filter_fields.controls == [composite.ids, composite.start, composite.end, composite.search_pdf_names]
+    assert [button.content for button in composite.filter_actions.controls] == [
+        '架装種別', 'ASSY種別', '旧車両仕様', '新車両仕様']
+    assert composite.new_specification_button.disabled
+    left_edge = mode_form.controls[0].width + mode_form.spacing
     for width in (400, 608, 700, 1000):
-        composite.resize_filter_row(width)
-        assert composite.conditions_button.width >= 136
-        assert composite.ids.width >= 62 and composite.start.width == composite.end.width >= 91
-        assert composite.filter_actions.width == composite.conditions_button.width + composite.filter_actions.spacing + composite.search_pdf_names.width
-        total_width = filters.padding.left + sum(control.width for control in filters.content.controls) + 3 * filters.content.spacing
-        assert total_width == filters.width >= width
-        assert total_width < 1200
-    composite.resize_filter_row(normal.root_display.width)
+        composite.resize_filter_row(width, left_edge)
+        assert filters.padding.left == left_edge
+        for row in filters.content.controls:
+            assert left_edge + sum(control.width for control in row.controls) + 3 * row.spacing <= filters.width
+        assert width <= filters.width < 1200
+    composite.resize_filter_row(normal.root_display.width, left_edge)
+    assert composite.query.input_filter is None and composite.exclude.input_filter is None
+    for field, raw, expected in ((composite.ids, '０００１，１００２　０００３、0004', '0001,1002 0003、0004'),
+                                 (composite.start, '２０２６－１２－０９', '2026-12-09'),
+                                 (composite.end, '２０２６－Ｗ４９－３', '2026-W49-3')):
+        with patch.object(ft.TextField, 'update'):
+            field.value = raw
+            field.on_change(SimpleNamespace(control=field))
+        assert field.value == expected
+        field.value = ""
     assert composite.view.visible and not normal.view.visible and not scope['result_area'].visible
     mode_dropdown = scope['mode_dropdown']
     assert [(option.key, option.text) for option in mode_dropdown.options] == [
@@ -80,8 +91,6 @@ async def exercise(scope, destination):
     pdf_row, bom_row, specification_row = reference.rows
     assert [row for row in reference.view.controls[1:] if row.visible] == [bom_row, specification_row, pdf_row]
     previous_message = normal.message.value
-    composite.open_conditions()
-    conditions_dialog = page._dialogs.controls[-1]
     tail_slope_folders = {'ﾋｯﾌﾟﾀﾞｳﾝ(ﾃｰﾙｽﾛｰﾌﾟ)', 'ヒップダウン（テールスロープ）'}
     with patch.object(composite_catalog, 'Catalog', side_effect=AssertionError('catalog loaded before search')) as load_catalog:
         mixed_width_folders = {'ﾀｲﾌﾟAb1', 'タイプＡｂ１'}
@@ -98,9 +107,14 @@ async def exercise(scope, destination):
             tail_slope.on_change(SimpleNamespace(control=tail_slope))
             folder_dialog.actions[-1].on_click(None)
             assert composite.folders == tail_slope_folders
-            chip, = composite.condition_controls['folders'].controls
-            assert chip.label.value == 'テールスロープ'
-            chip.on_delete(None)
+            assert composite.folder_filter_button.style is composite.conditions_active_style
+            await composite.folder_filter_button.on_click(None)
+            folder_dialog = page._dialogs.controls[-1]
+            tail_slope = next(box for box in folder_dialog.content.controls[1].controls if box.label == 'テールスロープ')
+            assert tail_slope.value
+            tail_slope.value = False
+            tail_slope.on_change(SimpleNamespace(control=tail_slope))
+            folder_dialog.actions[-1].on_click(None)
             assert not composite.folders
             await composite.choose_folders()
             folder_dialog = page._dialogs.controls[-1]
@@ -113,9 +127,10 @@ async def exercise(scope, destination):
             mixed.on_change(SimpleNamespace(control=mixed))
             folder_dialog.actions[-1].on_click(None)
             assert composite.folders == mixed_width_folders
-            chip, = composite.condition_controls['folders'].controls
-            assert chip.label.value == 'タイプＡｂ１'
-            chip.on_delete(None)
+            await composite.folder_filter_button.on_click(None)
+            folder_dialog = page._dialogs.controls[-1]
+            folder_dialog.actions[0].on_click(None)
+            folder_dialog.actions[-1].on_click(None)
             assert not composite.folders
         await composite.choose_folders()
         folder_dialog = page._dialogs.controls[-1]
@@ -142,10 +157,11 @@ async def exercise(scope, destination):
                 box.on_change(SimpleNamespace(control=box))
         sheet_dialog.actions[-1].on_click(None)
         assert composite.sheets == {'架台'}
+        assert composite.assy_filter_button.style is composite.conditions_active_style
+        assert composite.conditions_button.style is None
         assert normal.message.value == previous_message and not normal.busy()
         assert composite.catalog is None
         load_catalog.assert_not_called()
-    conditions_dialog.actions[-1].on_click(None)
     live_database = composite.database
     open_dialogs = [dialog for dialog in page._dialogs.controls if dialog.open]
     try:
@@ -226,10 +242,10 @@ async def exercise(scope, destination):
           patch.object(type(composite.page), 'pop_dialog')):
         composite.open_conditions()
         panel = show_dialog.call_args.args[0]
-        assert panel.title.value == '条件設定'
+        assert panel.title.value == '旧車両仕様'
         names = [row.controls[0].content for row in panel.content.controls if isinstance(row, ft.Row)]
         assert names.index('排ガス規制') + 1 == names.index('車型')
-        assert '対象架装種別' in names and '架装種別' not in names
+        assert '架装種別' not in names and 'ASSY種別' not in names
         original_width, original_height = page.width, page.height
         try:
             with patch.object(spec, 'options', return_value=[f'{i:03}' for i in range(75)]):
@@ -257,9 +273,10 @@ async def exercise(scope, destination):
             checkbox.on_change(SimpleNamespace(control=checkbox))
         dialog.actions[-1].on_click(None)
         assert [chip.label.value for chip in composite.condition_controls['maker'].controls] == ['三菱ふそう', '日野']
-        assert composite.conditions_button.content == '条件設定（1項目）'
+        assert composite.conditions_button.content == '旧車両仕様'
         assert composite.conditions_button.style is not None
         assert composite.conditions_button.style.bgcolor[ft.ControlState.DEFAULT] == ft.Colors.AMBER_400
+        assert composite.folder_filter_button.style is None and composite.assy_filter_button.style is None
         await composite.specification.choose('deck_width')
         dialog = show_dialog.call_args.args[0]
         column = dialog.content.controls[1].controls[0].controls[0]
@@ -267,7 +284,7 @@ async def exercise(scope, destination):
         checkbox.value = True
         checkbox.on_change(SimpleNamespace(control=checkbox))
         dialog.actions[-1].on_click(None)
-        assert composite.conditions_button.content == '条件設定（2項目）'
+        assert composite.conditions_button.content == '旧車両仕様'
         panel.actions[-1].on_click(None)
     assert composite.specification.selected == {'maker': {'日野', '三菱ふそう'}, 'deck_width': {'2500'}}
     assert not composite.condition_controls
@@ -313,7 +330,7 @@ async def exercise(scope, destination):
     hidden = set(normal.selection)
     normal.apply_folder_filter({()})
     normal.select_all()
-    assert len(normal.selection - hidden) == 2 and '非表示のチェック 1件' in normal.result_count.value
+    assert len(normal.selection - hidden) == 2 and '非表示のチェック 1件' in normal.message.value
     with patch.object(normal, 'commit', new_callable=AsyncMock) as commit:
         await normal.add_selected()
         assert {i['path'] for i in commit.call_args.args[0]} == {i['path'] for i in normal.results}
@@ -663,14 +680,12 @@ async def exercise(scope, destination):
         open_mock.assert_awaited_once()
         assert open_mock.call_args.args[0].endswith('.lnk')
     previous_message = normal.message.value
-    composite.open_conditions()
     with patch.object(composite_catalog, 'load_filter_choices', side_effect=AssertionError('catalog not reused')) as load_choices:
         await composite.choose_sheets()
         load_choices.assert_not_called()
     assert normal.message.value == previous_message
     chooser = scope['page'].pop_dialog()
-    assert chooser.title.value.startswith('対象ASSY')
-    assert scope['page'].pop_dialog().title.value == '条件設定'
+    assert chooser.title.value.startswith('ASSY種別')
     options = {f'ASSY{n:02d}' for n in range(52)}
     with (patch.object(composite, 'catalog', SimpleNamespace(sheets=options)),
           patch.object(type(composite.page), 'show_dialog') as show_dialog):
@@ -949,15 +964,21 @@ async def serialized_row_lifecycle(destination):
             assert mode.active_key is None
         mode.folders = {'A', 'B'}
         mode.sheets = {'ASSY1', 'ASSY2'}
+        mode.specification.selected['maker'] = {'日野', '三菱ふそう'}
+        mode.refresh_filter_labels()
+        assert mode.folder_filter_button.style is mode.conditions_active_style
+        assert mode.assy_filter_button.style is mode.conditions_active_style
         mode.open_conditions()
-        assert [c.label.value for c in mode.condition_controls['folders'].controls] == ['Ａ', 'Ｂ']
-        mode.condition_controls['folders'].controls[0].on_delete(None)
-        assert mode.folders == {'B'} and mode.sheets == {'ASSY1', 'ASSY2'}
+        maker_chips = mode.condition_controls['maker']
+        assert [c.label.value for c in maker_chips.controls] == ['三菱ふそう', '日野']
+        maker_chips.controls[0].on_delete(None)
+        assert mode.specification.selected['maker'] == {'日野'}
         for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end):
             field.value = 'previous'
         mode.search_pdf_names.value = True
-        mode.clear_filter_choices()
-        assert mode.conditions_button.content == '条件設定' and mode.conditions_button.style is None
+        mode.clear_specification_choices()
+        assert mode.conditions_button.content == '旧車両仕様' and mode.conditions_button.style is None
+        assert mode.folders == {'A', 'B'} and mode.sheets == {'ASSY1', 'ASSY2'}
         assert all(field.value == 'previous' for field in (mode.query, mode.exclude, mode.ids, mode.start, mode.end))
         assert mode.search_pdf_names.value
         session.page.pop_dialog()

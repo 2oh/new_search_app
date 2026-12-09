@@ -77,11 +77,13 @@ class NormalMode(NormalPreview):
         self.files, self.index_folder = None, None
         self.preview_generation = 0
         self.activation_generation = 0
+        self.search_input_revision = 0
         self.preview_running = False
         self.preview_pending = None
         self.query = ft.TextField(label='検索文字列', hint_text=INCLUDE_HINT,
-                                  expand=True, on_submit=self.search, on_focus=self.caret_end)
-        self.exclude = ft.TextField(label='除く文字列', hint_text=EXCLUDE_HINT, expand=True, on_submit=self.search)
+                                  expand=True, on_submit=self.submit_search, on_focus=self.caret_end)
+        self.exclude = ft.TextField(label='除く文字列', hint_text=EXCLUDE_HINT,
+                                    expand=True, on_submit=self.submit_search)
         self.search_button = ft.Button('検索', on_click=self.search, style=button_style)
         self.search_indicator = ft.ProgressBar(width=160, height=6, value=None, visible=False)
         self.folder_filter = FolderFilter(page, PDF_RESULT_LIMIT)
@@ -91,11 +93,12 @@ class NormalMode(NormalPreview):
             bgcolor={ft.ControlState.DEFAULT: ft.Colors.AMBER_400, ft.ControlState.HOVERED: ft.Colors.AMBER_300},
             color=ft.Colors.BLACK, padding=ft.Padding.symmetric(horizontal=8, vertical=4))
         self.query.on_change = self.exclude.on_change = self.on_search_text_change
+        for field in (self.query, self.exclude):
+            field.on_click = self.record_search_input
+            field.always_call_on_tap = True
         self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude]),
                                           ft.Row([self.folder_button])], expand=True, spacing=6)
         self.clear_button = ft.OutlinedButton('条件クリア', on_click=self.clear_conditions)
-        self.result_count = ft.Text('検索結果：0件', weight=ft.FontWeight.BOLD)
-        self.stack_count = ft.Text('', weight=ft.FontWeight.BOLD)
         self.export_button = ft.Button('PDF出力', on_click=self.export, style=button_style)
         self.open_button = ft.Button('PDFを開く', on_click=self.open_selected, style=button_style)
         self.result_table = self.new_table()
@@ -117,11 +120,10 @@ class NormalMode(NormalPreview):
             ft.Button('選択を反転', on_click=self.invert_stock, style=selection_style),
             self.remove_stock_button,
             self.open_button, self.export_button], tight=True, visible=False)
-        self.stack_count.visible = False
         self.toolbar_actions = ft.Row([self.result_actions, self.stock_actions],
-            alignment=ft.MainAxisAlignment.END, expand=True, wrap=True)
-        self.toolbar = ft.Row([self.result_count, self.stack_count,
-            ft.Container(self.preview_target, width=1, height=1), self.toolbar_actions],
+            alignment=ft.MainAxisAlignment.END, wrap=True)
+        self.status_slot = ft.Container(expand=True, alignment=ft.Alignment.CENTER_LEFT)
+        self.toolbar = ft.Row([self.status_slot, self.toolbar_actions],
             height=TOOLBAR_HEIGHT, spacing=8)
         self.result_tab = ft.Tab(label='検索結果')
         stack_label = self.header('ストック', 0, ft.Colors.PRIMARY)
@@ -143,7 +145,7 @@ class NormalMode(NormalPreview):
             expand=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
             padding=8, margin=ft.Margin.only(top=HINT_HEIGHT),
             bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST, visible=False)
-        self.preview_divider = PreviewDivider(page, self.preview_panel, self.set_preview_layout, self.focus_preview)
+        self.preview_divider = PreviewDivider(page, self.preview_panel, self.set_preview_layout, self.retain_preview_focus)
         self.body = ft.Row([self.lists, self.preview_divider.control, self.preview_panel], expand=True, spacing=0,
                            vertical_alignment=ft.CrossAxisAlignment.STRETCH)
         self.tabs = ft.Tabs(length=2, selected_index=0, expand=True, on_change=self.on_tab_change,
@@ -203,12 +205,12 @@ class NormalMode(NormalPreview):
             self.refresh_index_label()
             if changed:
                 self.activation_generation += 1
+                self.close_preview()
                 self.results, self.selection = [], set()
                 self.folder_matches, self.folder_selection = None, set()
                 self.match_count = self.filtered_count = 0
                 self.loaded_terms = None
                 self.files = None
-                self.clear_preview()
             if changed and self.on_pdf_updated:
                 self.on_pdf_updated()
             self.sync_status.value = 'PDF索引の最新データを取得しました。' if changed else '配信済みの最新版と一致'
@@ -252,14 +254,14 @@ class NormalMode(NormalPreview):
         self.page.update()
 
     async def focus(self):
-        if self.view.visible and not self.busy() and not self.preview_panel.visible:
+        if self.view.visible and not self.busy():
             await self.query.focus()
-            self.caret_end()
 
     def clear_preview(self):
         self.preview_generation += 1
         self.preview_pending = None
         self.image.visible = False
+        self.image.src = ''
         self.preview_label.value = ''
 
     def on_tab_change(self, event=None):
@@ -271,18 +273,17 @@ class NormalMode(NormalPreview):
         stock = self.tabs.selected_index == 1
         self.tab_content.controls[0].visible = not stock
         self.tab_content.controls[1].visible = stock
-        self.stack_count.visible = stock
-        self.result_count.visible = not stock
         self.stock_actions.visible = stock
         self.result_actions.visible = not stock
         self.refresh_stock_actions(sum(item['selected'] for item in self.items))
 
     def refresh_stock_actions(self, selected):
-        locked = bool(self.busy() or self.pending_selection or self.load_error or self.preview_panel.visible)
+        locked = bool(self.busy() or self.pending_selection or self.load_error)
         self.remove_stock_button.disabled = locked or not selected
         self.clear_stock_button.disabled = locked or not self.items
 
     def activate(self, active, *, focus=True):
+        entering = active and not self.view.visible
         if not active:
             self.close_preview()
             self.close_folder_filter()
@@ -291,13 +292,16 @@ class NormalMode(NormalPreview):
         self.preview_generation += 1
         self.preview_pending = None
         if active:
+            if entering:
+                self.auto_preview = True
             self.refresh_index_label()
             self.resize()
             self.message.value = self.load_error or self.folder_result_message()
-            self.page.run_task(self.activate_async, focus=focus)
+            self.page.run_task(self.activate_async, self.activation_generation, focus=focus)
 
-    async def activate_async(self, *, focus=True):
-        generation = self.activation_generation
+    async def activate_async(self, generation, *, focus=True):
+        if generation != self.activation_generation or not self.view.visible:
+            return
         if focus:
             await self.focus()
         paths = [i['path'] for i in self.items]
@@ -326,33 +330,61 @@ class NormalMode(NormalPreview):
         self.message.value = str(exc)
         self.page.update()
 
-    async def search(self, event=None):
+    async def submit_search(self, event):
+        if not self.view.visible or event.control.disabled:
+            return
+        generation = self.activation_generation
+        input_revision = self.search_input_revision
+        # Flutter drops the field focus on submit. Restore it while the scan runs.
+        await event.control.focus()
+        if generation == self.activation_generation:
+            await self.search(input_revision=input_revision)
+
+    async def search(self, event=None, *, input_revision=None):
         if self.busy():
             return
-        self.close_preview()
+        if input_revision is None:
+            input_revision = self.search_input_revision
         self.close_folder_filter()
         try:
             terms = self.search_terms()
         except ValueError as exc:
             self.report_error(exc)
-            await self.focus()
             return
         if not terms[0] and not self.folder_selection:
             self.report_error('検索文字列を入力するか、フォルダを選択してください。')
-            await self.focus()
             return
+        self.activation_generation += 1
+        generation = self.activation_generation
         try:
             matches = await self.scan_folders(terms)
         except Exception as exc:
-            self.report_error(f'検索できませんでした：{exc}')
+            if generation == self.activation_generation:
+                self.report_error(f'検索できませんでした：{exc}')
+            return
+        if generation != self.activation_generation:
             return
         self.selection.clear()
         self.install_matches(matches, terms)
+        self.auto_preview = True
         self.apply_folder_filter(self.folder_selection)
         if self.filtered_count > PDF_RESULT_LIMIT:
             self.open_folder_filter(matches, terms)
-        else:
-            self.page.run_task(self.focus)
+        elif self.results:
+            await self.focus_search_preview(generation, input_revision)
+
+    async def focus_search_preview(self, generation, input_revision):
+        # Flutter may still be mounting the list or reenabling it after the scan.
+        # A successful focus method call alone does not confirm native focus.
+        for attempt in range(2):
+            await asyncio.sleep(0.05)
+            if (generation != self.activation_generation
+                    or input_revision != self.search_input_revision
+                    or self.preview_stock or not self.can_navigate()):
+                return
+            if attempt and self.preview_focused:
+                return
+            await self.focus_preview()
 
     def search_terms(self):
         return (tuple(parse_search_query(self.query.value)), tuple(parse_search_query(self.exclude.value)))
@@ -360,8 +392,7 @@ class NormalMode(NormalPreview):
     async def scan_folders(self, terms):
         self.search_indicator.value = None
         self.search_indicator.visible = True
-        self.set_busy(True, 'PDF索引を検索中…')
-        self.activation_generation += 1
+        self.set_busy(True, 'PDF索引を検索中…', keep_search_inputs=True)
         try:
             def work(report):
                 return pdf_catalog.search_folders(self.index_database, terms[0], lambda current, total: report((
@@ -383,18 +414,24 @@ class NormalMode(NormalPreview):
     def folder_result_message(self):
         if self.filtered_count > PDF_RESULT_LIMIT:
             return f'検索結果が{PDF_RESULT_LIMIT}件を超えました（対象{self.filtered_count:,}件）。条件を絞ってください'
-        return f'検索結果：{len(self.results):,}件' + (
-            f'（全{self.match_count:,}件から絞り込み）' if self.folder_selection else '')
+        hidden = len(self.selection - self.result_keys())
+        filtered = f'（全{self.match_count:,}件から絞り込み）' if self.folder_selection else ''
+        checks = f'（非表示のチェック {hidden:,}件）' if hidden else ''
+        return f'検索結果：{len(self.results):,}件{filtered}{checks}'
 
     async def choose_folders(self, event=None):
-        if self.busy() or self.preview_panel.visible:
+        if self.busy():
             return
         if self.folder_filter.is_open:
             self.dismiss_folder_filter()
             return
         try:
             terms = self.search_terms()
-            matches = self.folder_matches if self.loaded_terms == terms else await self.scan_folders(terms)
+            if self.loaded_terms == terms:
+                matches = self.folder_matches
+            else:
+                self.activation_generation += 1
+                matches = await self.scan_folders(terms)
         except Exception as exc:
             self.report_error(f'フォルダを読み込めません：{exc}')
             return
@@ -403,7 +440,7 @@ class NormalMode(NormalPreview):
 
     def open_folder_filter(self, matches, terms):
         def apply(selection):
-            if self.busy() or self.preview_panel.visible:
+            if self.busy():
                 return
             if self.folder_matches is not matches:
                 self.selection.clear()
@@ -421,7 +458,11 @@ class NormalMode(NormalPreview):
         self.close_folder_filter()
         self.page.update()
 
+    def record_search_input(self, event):
+        self.search_input_revision += 1
+
     def on_search_text_change(self, event):
+        self.record_search_input(event)
         if self.folder_filter.is_open:
             self.dismiss_folder_filter()
 
@@ -453,6 +494,10 @@ class NormalMode(NormalPreview):
         self.update_tab_actions()
         self.metadata.update({path_key(item['path']): item for item in self.results})
         self.render(results_only=True)
+        if self.results and self.auto_preview and self.view.visible:
+            self.show_preview(self.results, is_stock=False)
+        else:
+            self.close_preview()
         self.message.value = ('フォルダを選択してください。' if needs_folder else self.folder_result_message())
         if selected - self.folder_selection:
             self.message.value += '（該当しないフォルダ条件を解除しました）'
@@ -484,14 +529,11 @@ class NormalMode(NormalPreview):
         stacked = {path_key(item['path']) for item in self.items}
         self.selection.difference_update(stacked)
         output_count = sum(i['selected'] for i in self.items)
-        self.update_result_count()
-        self.folder_button.disabled = self.preview_panel.visible
         self.folder_button.content = (f'フォルダで絞り込み（{len(self.folder_selection)}）'
                                       if self.folder_selection else 'フォルダで絞り込み')
         self.folder_button.style = self.folder_active_style if self.folder_selection else None
         self.folder_button.tooltip = '\n'.join(' / '.join(folder) or '（検索先直下）'
                                                for folder in sorted(self.folder_selection)) or None
-        self.stack_count.value = f'ストック：{len(self.items)}件'
         self.result_tab.label = self.header('検索結果', len(self.results), ft.Colors.PRIMARY)
         self.stack_tab.label.controls[1].content.value = str(len(self.items))
         self.export_button.disabled = self.busy() or self.pending_selection > 0 or not output_count or bool(self.load_error)
@@ -578,7 +620,7 @@ class NormalMode(NormalPreview):
             return
         if is_stack:
             await self.save_selection(value, key)
-        elif not self.selection_boxes[False][key].disabled:
+        elif (checkbox := self.selection_boxes[False].get(key)) is not None and not checkbox.disabled:
             self.selection.add(key) if value else self.selection.discard(key)
             self.refresh_selection()
             self.page.update()
@@ -586,7 +628,6 @@ class NormalMode(NormalPreview):
     def refresh_selection(self):
         count = sum(item['selected'] for item in self.items)
         self.refresh_stock_actions(count)
-        self.update_result_count()
         self.export_button.disabled = self.open_button.disabled = bool(
             self.busy() or self.pending_selection or not count or self.load_error)
         for is_stack, table in ((False, self.result_table), (True, self.stack_table)):
@@ -642,6 +683,8 @@ class NormalMode(NormalPreview):
         finally:
             self.set_busy(False)
             self.render()
+            if saved and self.preview_panel.visible:
+                self.refresh_open_preview()
             self.page.update()
         return saved
 
@@ -656,11 +699,6 @@ class NormalMode(NormalPreview):
 
     def result_keys(self):
         return {path_key(item['path']) for item in self.results}
-
-    def update_result_count(self):
-        hidden = len(self.selection - self.result_keys())
-        self.result_count.value = f'検索結果：{len(self.results):,}件' + (
-            f'（非表示のチェック {hidden:,}件）' if hidden else '')
 
     def select_all(self, e=None):
         if self.busy():
@@ -695,7 +733,7 @@ class NormalMode(NormalPreview):
         await self.save_selection(False)
 
     def confirm_stock_delete(self, *, all_items=False):
-        if self.busy() or self.pending_selection or self.load_error or self.preview_panel.visible:
+        if self.busy() or self.pending_selection or self.load_error:
             return
         keys = {path_key(item['path']) for item in self.items if all_items or item['selected']}
         async def apply():

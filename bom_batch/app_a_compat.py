@@ -1,6 +1,4 @@
-"""App A v1.2.1 extraction functions, unchanged except module isolation.
-Source SHA256: 04aac94cd795b728fdcbca20caf0e7fd315977d602d0d7fae8e251cf937e5173
-"""
+"""BOM batch extraction, sharing Excel part-name assembly with the direct sheet view."""
 import re
 import pandas as pd
 from openpyxl import load_workbook
@@ -188,7 +186,11 @@ def get_quantity_colors(file_path: str, sheet_name: str, header_row_index: int, 
             wb.close()
 
 def extract_data_from_excel(file_path: str, sheet_name: str, detected_columns: dict, header_row_index: int):
-    df = pd.read_excel(file_path, sheet_name=sheet_name, header=header_row_index)
+    from bom_names import assemble_names
+    if not isinstance(file_path, pd.ExcelFile):
+        with pd.ExcelFile(file_path) as reader:
+            return extract_data_from_excel(reader, sheet_name, detected_columns, header_row_index)
+    df = file_path.parse(sheet_name, header=header_row_index)
 
     col_items = []
     for key in ["品番", "PG名", "品名", "材料", "数量"]:
@@ -232,67 +234,9 @@ def extract_data_from_excel(file_path: str, sheet_name: str, detected_columns: d
 
     name_idx = find_name_block_indices(cols)
     if name_idx:
-        def clean_name_value(value) -> str:
-            if pd.isna(value):
-                return ""
-
-            s = str(value).strip()
-
-            if s == "" or s.lower() in ("nan", "none"):
-                return ""
-
-            return s
-
-        def join_name_parts(parts: list[str]) -> str:
-            return " ".join(p for p in parts if p).strip()
-
-        # 品名列が1列だけの場合は、今まで通りその列の値を品名にする
-        if len(name_idx) == 1:
-            first_col = df.columns[name_idx[0]]
-            sub_df["品名"] = df[first_col].apply(clean_name_value)
-
-        # 品名列が2列以上ある場合は、
-        # 1列目を「大品名」としてWK保持し、2列目以降のみの行に引き継ぐ
-        else:
-            first_name_col = df.columns[name_idx[0]]
-            detail_name_cols = [df.columns[i] for i in name_idx[1:]]
-
-            current_major_name = ""
-            item_names = []
-
-            for idx, row in df.iterrows():
-                major_name = clean_name_value(row.get(first_name_col, ""))
-                detail_parts = [
-                    clean_name_value(row.get(col, ""))
-                    for col in detail_name_cols
-                ]
-                detail_name = join_name_parts(detail_parts)
-
-                # 品名1列目に値があれば、数量の有無に関係なくWK大品名を更新する
-                if major_name:
-                    current_major_name = major_name
-
-                if major_name and detail_name:
-                    # 同じ行に1列目・2列目両方がある場合は2段表示にする
-                    item_name = "\n".join([major_name, detail_name])
-
-                elif major_name:
-                    # 1列目のみの通常行
-                    item_name = major_name
-
-                elif detail_name:
-                    # 2列目以降のみの行は、直近の大品名を前に付けて2段表示にする
-                    if current_major_name:
-                        item_name = "\n".join([current_major_name, detail_name])
-                    else:
-                        item_name = detail_name
-
-                else:
-                    item_name = ""
-
-                item_names.append(item_name)
-
-            sub_df["品名"] = item_names
+        workbook = file_path.book
+        worksheet = workbook[sheet_name] if hasattr(workbook, 'worksheets') else None
+        sub_df["品名"] = assemble_names(df, detected_columns, name_idx, worksheet, header_row_index)
 
     else:
         name_like_cols = [c for c in df.columns if "品名" in str(c)]

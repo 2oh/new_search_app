@@ -16,7 +16,7 @@ from .app_a_compat import detect_header_row, detect_columns, extract_data_from_e
 from .header_detection import find_header
 
 VERSION = 2
-EXTRACTION_VERSION = '4'
+EXTRACTION_VERSION = '5'
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS workbooks(
@@ -189,7 +189,7 @@ def ingest(root, database, excludes=(), full=False, report=lambda msg: None):
         extraction = db.execute("SELECT value FROM metadata WHERE key='extraction_version'").fetchone()
         reindex = bool(old_version and (old_version[0] != str(VERSION) or not extraction or extraction[0] != EXTRACTION_VERSION))
         if reindex:
-            report('抽出方式の更新：品番の数値表記などの修正を反映するため、今回だけ全対象を再取込します')
+            report('抽出方式の更新：品名見出しの引き継ぎを反映するため、今回だけ全対象を再取込します')
         seen = set()
         # All changes are one transaction: errors leave the last good catalog intact.
         with db:
