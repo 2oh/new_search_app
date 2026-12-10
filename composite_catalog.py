@@ -11,7 +11,8 @@ import unicodedata
 import uuid
 
 from normal_search import SearchLimitExceeded, SearchTerms, parse_search_query, path_key
-from part_rules import DEFAULT_RULES, FULLWIDTH_ALNUM, compact_material, display_material, eligible, fullwidth_part_name, part_key
+from part_rules import (DEFAULT_RULES, FULLWIDTH_ALNUM, compact_material, display_material,
+                        eligible, fullwidth_part_name, normalize_identifier, part_key, pdf_keyword)
 from pdf_catalog import connect, digest, operation_lock
 
 
@@ -28,20 +29,6 @@ def display_bom_folder(folder):
         components[0] = 'テールスロープ'
     components[::2] = [fullwidth_part_name(name) if name != '.' else name for name in components[::2]]
     return ''.join(components)
-
-
-def pdf_keyword(value):
-    """Same transformation as A's BOM search; never use this as part identity."""
-    text = str(value or '').strip()
-    match = re.search(r'[A-Za-z0-9]', text)
-    if not match:
-        return ''
-    text = text[match.start():]
-    if len(text) > 1 and text[0].upper() in 'IUHF' and text[1].isdigit():
-        text = text[1:]
-    for pattern in ('R/L', 'L/R', 'A/B', '/'):
-        text = text.split(pattern, 1)[0]
-    return text.strip()
 
 
 def drawing_numbers(value):
@@ -198,18 +185,21 @@ class Catalog:
                 pg = last_pg
             elif pg and pg.lower() not in ('nan', 'none'):
                 last_pg = pg
-            number = str(row['number'] or '').strip()
-            row['resolved_pg'] = pg
-            identifier = number if pdf_keyword(number) else pg
-            if identifier.lower() in ('nan', 'none'):
-                identifier = ''
+            number = normalize_identifier(row['number'])
+            resolved_pg = normalize_identifier(pg)
+            row['resolved_pg'] = resolved_pg
+            identifier = number if pdf_keyword(number) else resolved_pg
             source_material = str(row['material'] or '')
             compact = compact_material(source_material)
             material = display_material(compact)
             row['identifier'], row['keyword'], row['material'] = identifier, pdf_keyword(identifier), material
             # Arrow PG is the same source row's inherited identifier, so searching
             # its actual number must find this row too (before grouping).
-            row['search_text'] = row['search_text'] + '\0' + normalized(pg)
+            row['search_text'] += '\0' + normalized(pg)
+            if resolved_pg != pg:
+                row['search_text'] += '\0' + normalized(resolved_pg)
+            if number and number != row['number']:
+                row['search_text'] += '\0' + normalized(number)
             aliases = dict.fromkeys((compact, material))
             for alias in aliases:
                 if alias and alias != source_material:
@@ -263,7 +253,7 @@ class Catalog:
             numbers = ()
             if pdfs_by_number:
                 numbers = tuple(number for number in (
-                    drawing_numbers(str(row['number'] or '')) + drawing_numbers(row['resolved_pg'])
+                    drawing_numbers(normalize_identifier(row['number'])) + drawing_numbers(row['resolved_pg'])
                 ) if number in pdfs_by_number)
             if numbers or included_terms.matches_all(text):
                 yield row, numbers
@@ -308,7 +298,7 @@ class Catalog:
 def attach_pdfs(groups, paths, progress=None):
     """Match A's normalized substring semantics; cache repeats across materials."""
     def norm(text):
-        return re.sub(r'\s+', ' ', str(text).strip().lower())
+        return re.sub(r'\s+', ' ', str(text).translate(FULLWIDTH_ALNUM).strip().lower())
     index = [(str(p), norm(Path(p).name)) for p in paths]
     cache = {}
     for index_number, group in enumerate(groups, 1):

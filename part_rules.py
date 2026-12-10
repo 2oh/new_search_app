@@ -51,6 +51,25 @@ def clean(value):
     return '' if text.lower() in ('nan', 'none') else text
 
 
+def normalize_identifier(value):
+    """Preserve the BOM identifier's punctuation and leading zeroes."""
+    return ''.join(clean(value).split()).translate(FULLWIDTH_ALNUM)
+
+
+def pdf_keyword(value):
+    """Build a drawing lookup keyword from the BOM identifier."""
+    text = normalize_identifier(value)
+    match = re.search(r'[A-Za-z0-9]', text)
+    if not match:
+        return ''
+    text = text[match.start():]
+    if len(text) > 1 and text[0].upper() in 'IUHF' and text[1].isdigit():
+        text = text[1:]
+    for pattern in ('R/L', 'L/R', 'A/B', '/'):
+        text = text.split(pattern, 1)[0]
+    return text
+
+
 def is_zero_quantity(value):
     text = clean(value)
     if not text:
@@ -62,13 +81,13 @@ def is_zero_quantity(value):
 
 
 def eligible(number, raw_pg, resolved_pg, quantity, color, rules=DEFAULT_RULES):
-    number, raw_pg, resolved_pg = map(clean, (number, raw_pg, resolved_pg))
+    number, resolved_pg = map(normalize_identifier, (number, resolved_pg))
     if is_zero_quantity(quantity) or clean(color) or not (number or resolved_pg):
         return False
     for rule in rules:
         if not isinstance(rule, dict):
             continue
-        value = clean(rule.get('value'))
+        value = normalize_identifier(rule.get('value'))
         if value and str(rule.get('match_type', '')).strip().lower() == 'startswith':
             if number.startswith(value) or resolved_pg.startswith(value):
                 return False

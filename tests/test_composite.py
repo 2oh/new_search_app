@@ -70,10 +70,10 @@ class CompositeTests(unittest.TestCase):
         conditions = dict(query, pdfs_by_number=numbers)
         groups = catalog.attach_pdfs(model.search(**conditions), candidates)
         by_number = {g['identifier']: g for g in groups}
-        self.assertEqual(set(by_number), {'H8246103-A', 'G0000100-3', 'U８７６５４３２１', 'H01234567', 'T6006226'})
+        self.assertEqual(set(by_number), {'H8246103-A', 'G0000100-3', 'U87654321', 'H01234567', 'T6006226'})
         self.assertEqual(by_number['H8246103-A']['pdfs'], list(map(str, (both, legacy, seed))))
         self.assertEqual(by_number['G0000100-3']['pdfs'], [str(seed)])
-        self.assertEqual(by_number['U８７６５４３２１']['pdfs'], [str(seed)])
+        self.assertEqual(by_number['U87654321']['pdfs'], [str(seed)])
         self.assertEqual(by_number['T6006226']['pdf_status'], '未検出')
         self.assertEqual(by_number['T6006226']['pdfs'], [])
         self.assertEqual({r['product_id']: r['hits'] for r in model.search_sheets(**conditions)},
@@ -231,6 +231,48 @@ class CompositeTests(unittest.TestCase):
         self.assertEqual({o['path'] for o in group['occurrences']}, {str((self.root/'books').resolve()/path)})
         sheet, = model.search_sheets(folders=[folder])
         self.assertEqual(sheet['path'], path)
+
+    def test_identifier_spacing_and_width_before_grouping_and_pdf_matching(self):
+        variants = [
+            (1, 'ＡＢ　０１２３４５６-7', '', 'SS400'),
+            (2, 'AB 0123456-7', '', 'SS400'),
+            (3, '', 'ＡＢ0123456-7', 'A5052'),
+            (4, 'AB0123456-8', '', 'SS400'),
+            (5, '１６ ００１２３', '', 'SS400'),
+            (6, '', 'ＡＢ 100', 'SS400'),
+            (7, '', 'AB100', 'SS400'),
+        ]
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany("UPDATE parts SET number=?,pg=?,material=?,quantity=1,color='',search_text=? WHERE id=?",
+                           [(part, pg, material, catalog.normalized('\0'.join((part, pg, material))), key)
+                            for key, part, pg, material in variants])
+        catalog_model = catalog.Catalog(self.database)
+        pdf = self.root / '図面 ＡＢ０１２３４５６-７.pdf'
+        groups = catalog.attach_pdfs(catalog_model.search(contains='AB0123456'), [pdf])
+        by_key = {(group['identifier'], group['material']): group for group in groups}
+        merged = by_key['AB0123456-7', 'SS400']
+        self.assertEqual(len(merged['occurrences']), 2)
+        self.assertEqual(merged['pdfs'], [str(pdf)])
+        self.assertEqual(by_key['AB0123456-7', 'A5052']['pdfs'], [str(pdf)])
+        self.assertEqual(by_key['AB0123456-8', 'SS400']['pdfs'], [])
+        self.assertFalse(catalog_model.search(contains='1600123'))
+        self.assertEqual(merged['keyword'], 'AB0123456-7')
+        pg_pdf = self.root / 'AB100.pdf'
+        pg_group, = catalog.attach_pdfs(catalog_model.search(contains='AB100'), [pg_pdf])
+        self.assertEqual(len(pg_group['occurrences']), 2)
+        self.assertEqual((pg_group['identifier'], pg_group['keyword'], pg_group['pdfs']),
+                         ('AB100', 'AB100', [str(pg_pdf)]))
+
+        legacy = deepcopy(merged)
+        legacy.update(identifier='ＡＢ ０１２３４５６-7', keyword='old', key='legacy', selected=True)
+        current = dict(merged, selected=False)
+        path = self.root / 'identifier-stock.json'
+        stock.save(path, [current, legacy])
+        loaded, = stock.load(path)
+        self.assertTrue(loaded['selected'])
+        self.assertEqual((loaded['key'], loaded['identifier'], loaded['keyword'], loaded['pdfs']),
+                         (merged['key'], 'AB0123456-7', 'AB0123456-7', [str(pdf)]))
+        self.assertEqual(len(loaded['occurrences']), 2)
 
     def test_material_grouping_formats_spaces_and_fullwidth_alnum(self):
         examples = (

@@ -33,6 +33,12 @@ def load(name, path):
 async def verify(root, baseline):
     helper = load("selftest_helper", root / "tools/frozen_selftest.py")
     app = load("current_app", root / "main.py")
+    # The BOM uses an identifier to build its keyword, then looks up existing PDF paths.
+    spaced = app.pdf_keyword('Ｕ　０１２３ ４５６-7')
+    assert spaced == '0123456-7'
+    expected_path = Path('図面 ０１２３４５６-7.pdf')
+    pdf_index = app.build_pdf_search_index([expected_path, Path('図面 0123456-8.pdf')])
+    assert app.find_pdf_candidates_from_index(spaced, pdf_index) == [str(expected_path)]
     with tempfile.TemporaryDirectory(prefix="app-a-v111-") as temporary:
         tmp = Path(temporary)
         bundle = tmp / "bundle"

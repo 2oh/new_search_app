@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from normal_search import path_key
-from part_rules import compact_material, display_material, fullwidth_part_name, part_key
+from part_rules import compact_material, display_material, fullwidth_part_name, normalize_identifier, part_key, pdf_keyword
 from pdf_catalog import save_json
 
 
@@ -44,8 +44,11 @@ def load(path):
         for occurrence in item['occurrences']:
             occurrence['name'] = fullwidth_part_name(occurrence['name'])
         item['material'] = display_material(compact_material(item['material']))
-        if item['identifier']:
-            item['key'] = part_key(item['identifier'], item['material'])
+        identifier = normalize_identifier(item['identifier'])
+        if identifier:
+            item['identifier'] = identifier
+            item['keyword'] = pdf_keyword(identifier)
+            item['key'] = part_key(identifier, item['material'])
         existing = by_key.setdefault(item['key'], item)
         if existing is not item:
             existing['selected'] = existing['selected'] or item['selected']

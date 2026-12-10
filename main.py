@@ -22,7 +22,8 @@ from normal_mode import NormalMode
 from composite_mode import CompositeMode
 from bom_preview import BomPreview, BomTableArea, HEADING_HEIGHT as BOM_HEADING_HEIGHT, pdf_status_color
 from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING
-from part_rules import eligible as part_eligible, fullwidth_part_name, is_zero_quantity, rename_material, space_after_thickness
+from part_rules import (FULLWIDTH_ALNUM, eligible as part_eligible, fullwidth_part_name,
+                        is_zero_quantity, pdf_keyword, rename_material, space_after_thickness)
 from pdf_catalog import snapshot_paths
 from datetime import datetime
 from pathlib import Path
@@ -31,7 +32,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.39"
+APP_VERSION = "v1.4.40"
 PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -64,7 +65,7 @@ def normalize_filename_match(text: str) -> str:
     if text is None:
         return ""
 
-    s = str(text).strip().lower()
+    s = str(text).translate(FULLWIDTH_ALNUM).strip().lower()
     s = re.sub(r"\s+", " ", s)
     return s
 
@@ -2571,40 +2572,6 @@ def main(page: ft.Page):
             header_row_index,
         )
 
-        def create_search_keyword(text):
-            if pd.isna(text):
-                return ""
-
-            s = str(text).strip()
-
-            # 先頭に補足説明や記号が付いている場合、
-            # 最初の半角英数字が出てくる位置まで削除する。
-            #
-            # 例:
-            #   "補足説明 ABC123" -> "ABC123"
-            #   "※ABC123"       -> "ABC123"
-            #   "（参考）U12345" -> "U12345"
-            match = re.search(r"[A-Za-z0-9]", s)
-            if match:
-                s = s[match.start():]
-            else:
-                return ""
-
-            # 先頭が I/U/H/F + 数字 の場合は、先頭1文字を除去する
-            if len(s) >= 2 and s[0].upper() in ["I", "U", "H", "F"] and s[1].isdigit():
-                s = s[1:]
-
-            for pat in ["R/L", "L/R", "A/B"]:
-                idx = s.find(pat)
-                if idx != -1:
-                    s = s[:idx]
-
-            idx_slash = s.find("/")
-            if idx_slash != -1:
-                s = s[:idx_slash]
-
-            return s.strip()
-
         def resolve_pg_names_for_search(pg_series: pd.Series) -> dict:
             """
             検索文字列生成用にPG名を補正する。
@@ -2638,8 +2605,8 @@ def main(page: ft.Page):
 
         df["元検索文字列"] = df.apply(
             lambda row: (
-                create_search_keyword(row.get("品番"))
-                or create_search_keyword(resolved_pg_names.get(row.name, ""))
+                pdf_keyword(row.get("品番"))
+                or pdf_keyword(resolved_pg_names.get(row.name, ""))
             ),
             axis=1
         )
