@@ -93,6 +93,10 @@ class ReferenceData:
 
     def set_mode(self, mode):
         self.mode = mode
+        # The three reference rows fit beside the two search fields.
+        style = ft.TextStyle(height=1) if mode == '複合' else None
+        for text in (*self.texts, *self.status, self.view.controls[0], *(row.controls[0] for row in self.rows)):
+            text.style = style
         for text in self.texts:
             text.color = None
         self.render()

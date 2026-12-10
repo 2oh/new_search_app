@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 import inspect
 import flet as ft
+from part_rules import space_after_thickness
 from app_theme import assy_year_colors
 from composite_catalog import display_bom_folder
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
@@ -189,8 +190,8 @@ class CompositeRows:
         pdf_height = max(40, min(2,len(pdfs))*40 if not expanded else len(pdfs)*40) + (28 if len(pdfs)>2 else 0)
         number_label = text(str(number), lines=1)
         core = self.core_columns([ft.Container(number_label, padding=ft.Padding.symmetric(vertical=6)),
-            identity, ft.Container(text(group['name']), padding=ft.Padding.symmetric(vertical=6)),
-            ft.Container(text(group['material'] or '未記載'), padding=ft.Padding.symmetric(vertical=6)),
+            identity, ft.Container(text(' '.join(group['name'].splitlines())), padding=ft.Padding.symmetric(vertical=6)),
+            ft.Container(text(space_after_thickness(group['material']) or '未記載'), padding=ft.Padding.symmetric(vertical=6)),
             ft.Container(ft.Column(pdf_controls, spacing=0), padding=ft.Padding.only(top=6)),
             ft.Column(actions, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER)])
         padded_core = ft.Container(core, expand=True, padding=ft.Padding.only(top=6))
@@ -297,8 +298,9 @@ class CompositeRows:
         fixed_width = 430
         flexible = max(0, width - previous_right - fixed_width)
         name_width = max(81, flexible * 3 / 7 * 0.54)
-        material_width = 208
-        pdf_width = max(224, flexible * 4 / 7 * 0.75)
+        material_width = 125
+        material_to_pdf = 208 - material_width
+        pdf_width = max(224, flexible * 4 / 7 * 0.75) + material_to_pdf
         right_width = max(0, width - fixed_width - (material_width - 104) - name_width - pdf_width)
         compact = self.preview_panel.visible
         panel_width = right_width
@@ -316,7 +318,9 @@ class CompositeRows:
             name_width += reclaimed * 0.4
             pdf_width += reclaimed * 0.6
         heading_width = PDF_TITLE_WIDTH + BUTTON_GAP + self.preview_button.width
-        reduced_pdf_width = max(heading_width, pdf_width * 0.8)
+        # Preserve the space transferred from material after the name column's adjustment.
+        reduced_pdf_width = min(pdf_width,
+            max(heading_width, (pdf_width - material_to_pdf) * 0.8) + material_to_pdf)
         name_width += pdf_width - reduced_pdf_width
         pdf_width = reduced_pdf_width
         self.heading.controls[0].controls[2].width = name_width

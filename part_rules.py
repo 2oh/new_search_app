@@ -33,6 +33,10 @@ def display_material(compact):
     return compact.replace('t', ' t').replace('φ', ' φ')
 
 
+def space_after_thickness(material):
+    return re.sub(r'(t[0-9]+(?:[.,][0-9]+)?)(?=[^0-9.,\s])', r'\1 ', material)
+
+
 def part_key(identifier, material, *source):
     identity = [identifier, material]
     if not identifier:

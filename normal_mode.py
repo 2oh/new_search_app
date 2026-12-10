@@ -265,7 +265,9 @@ class NormalMode(NormalPreview):
         self.preview_label.value = ''
 
     def on_tab_change(self, event=None):
-        self.close_preview()
+        # A programmatic switch to results can deliver on_change after preview opens.
+        if self.preview_stock != (self.tabs.selected_index == 1):
+            self.close_preview()
         self.update_tab_actions()
         self.page.update()
 
@@ -352,6 +354,14 @@ class NormalMode(NormalPreview):
             self.report_error(exc)
             return
         if not terms[0] and not self.folder_selection:
+            self.results = []
+            self.selection.clear()
+            self.folder_matches = self.loaded_terms = None
+            self.match_count = self.filtered_count = 0
+            self.tabs.selected_index = 0
+            self.update_tab_actions()
+            self.close_preview()
+            self.render(results_only=True)
             self.report_error('検索文字列を入力するか、フォルダを選択してください。')
             return
         self.activation_generation += 1
@@ -439,17 +449,28 @@ class NormalMode(NormalPreview):
         self.open_folder_filter(matches, terms)
 
     def open_folder_filter(self, matches, terms):
+        focus_after_dismiss = None
+
+        async def restore_focus():
+            if focus_after_dismiss is not None:
+                await self.focus_search_preview(*focus_after_dismiss)
+
         def apply(selection):
+            nonlocal focus_after_dismiss
             if self.busy():
                 return
             if self.folder_matches is not matches:
                 self.selection.clear()
                 self.install_matches(matches, terms)
+            self.activation_generation += 1
+            self.auto_preview = True
             self.close_folder_filter()
             self.apply_folder_filter(selection)
+            if self.results:
+                focus_after_dismiss = (self.activation_generation, self.search_input_revision)
 
         self.folder_filter.open(matches, self.folder_selection, require_folder=not terms[0],
-                                on_apply=apply)
+                                on_apply=apply, on_dismiss=restore_focus)
 
     def close_folder_filter(self):
         self.folder_filter.close()

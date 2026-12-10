@@ -22,7 +22,7 @@ from normal_mode import NormalMode
 from composite_mode import CompositeMode
 from bom_preview import BomPreview, BomTableArea, HEADING_HEIGHT as BOM_HEADING_HEIGHT, pdf_status_color
 from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_SPACING
-from part_rules import eligible as part_eligible, fullwidth_part_name, is_zero_quantity, rename_material
+from part_rules import eligible as part_eligible, fullwidth_part_name, is_zero_quantity, rename_material, space_after_thickness
 from pdf_catalog import snapshot_paths
 from datetime import datetime
 from pathlib import Path
@@ -31,7 +31,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.37"
+APP_VERSION = "v1.4.38"
 PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -977,6 +977,8 @@ def main(page: ft.Page):
 
         composite_mode.activate(composite_active)
         reference_data.set_mode(mode_dropdown.value)
+        reference_separator.height = (2 * search_field_height + manual_field.spacing
+                                      if composite_active else 112)
         composite_mode.filters.visible = composite_active
         normal_mode.activate(normal_active, focus=not initial)
         excel_control_row.visible = bom_active
@@ -2325,18 +2327,12 @@ def main(page: ft.Page):
                             ),
                         )
                     elif c == "品名":
-                        # Keep the original second line visible even when the first is long.
-                        name_lines = str(display_value).split("\n", 1)
-                        text_control = ft.Container(
-                            tooltip=str(display_value),
-                            content=ft.Column([
-                                ft.Text(line.replace("\n", " / "),
-                                    color=text_color, weight=ft.FontWeight.NORMAL,
-                                    no_wrap=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-                                for line in name_lines
-                            ], spacing=0, tight=True),
-                        )
+                        name = ' '.join(str(display_value).splitlines())
+                        text_control = ft.Text(name, tooltip=name, color=text_color,
+                            weight=ft.FontWeight.NORMAL, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS)
                     else:
+                        if c == '材料':
+                            display_value = space_after_thickness(str(display_value))
                         text_control = ft.Text(
                             display_value,
                             color=text_color,
@@ -3729,8 +3725,7 @@ def main(page: ft.Page):
         content=ft.Column(
             [
                 folder_settings_row,
-                mode_row,
-                composite_mode.filters,
+                ft.Column([mode_row, composite_mode.filters], spacing=6),
 
                 ft.Divider(height=1),
 

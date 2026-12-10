@@ -610,6 +610,22 @@ async def run(root):
                 normal.exclude.value = ''
                 # Changing tabs and opening and closing repeatedly must keep
                 # the normal and preview controls under their original parent.
+                normal.tabs.selected_index = 1
+                normal.on_tab_change()
+                await normal.search()
+                assert normal.tabs.selected_index == 0 and not normal.preview_stock
+                normal.on_tab_change()  # Delayed notification from the search's switch to results.
+                assert normal.preview_panel.visible
+                saved_items = list(normal.items)
+                normal.clear_conditions()
+                with patch.object(normal, 'scan_folders', new_callable=AsyncMock) as scan:
+                    await normal.search()
+                    scan.assert_not_called()
+                assert not normal.results and not normal.selection and not normal.preview_panel.visible
+                assert normal.items == saved_items
+                normal.query.value = 'F123'
+                await normal.search()
+                normal.close_preview()
                 for index in range(20):
                     normal.tabs.selected_index = index % 2
                     normal.on_tab_change()

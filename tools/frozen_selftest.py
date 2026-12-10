@@ -148,6 +148,8 @@ async def run_test(app, bundle, destination):
             scope['on_mode_change'](None)
             assert normal.view.visible and not scope['result_area'].visible
             await normal.commit([])
+            # This in-memory session has no desktop client to mount or focus the field.
+            normal.preview_target.focus = AsyncMock()
             normal.query.value = 'test001'
             await normal.search()
             assert len(normal.results) == 1

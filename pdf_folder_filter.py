@@ -16,7 +16,7 @@ class FolderFilter:
     def is_open(self):
         return self.dialog is not None
 
-    def open(self, matches, selected, *, require_folder, on_apply):
+    def open(self, matches, selected, *, require_folder, on_apply, on_dismiss=None):
         self.close()
         self.matches = matches
         self.on_apply = on_apply
@@ -41,9 +41,11 @@ class FolderFilter:
         self.count_label = ft.Text(size=13)
         self.apply_button = ft.Button('適用', on_click=self.apply)
 
-        def dismissed(event):
+        async def dismissed(event):
             if self.dialog is dialog:
                 self.clear()
+            if on_dismiss:
+                await on_dismiss()
 
         dialog = ft.AlertDialog(title=ft.Text('フォルダで絞り込み'), modal=True, on_dismiss=dismissed,
             content=ft.Column([ft.Text('複数選択できます。親フォルダを選ぶと配下も対象になります。', size=13),

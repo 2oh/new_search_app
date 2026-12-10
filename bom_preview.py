@@ -5,6 +5,7 @@ from pathlib import Path
 
 import flet as ft
 import pandas as pd
+from part_rules import space_after_thickness
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
 from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT as ROW_HEIGHT, PreviewDivider, PreviewOpening
 
@@ -265,7 +266,7 @@ class BomPreview:
             status_color = {'可': ft.Colors.GREEN_700, '不可': ft.Colors.RED_700}.get(eligibility)
             candidate = self.candidate_button(row_key, result) if eligibility != '不可' else None
             rows.append(ft.Container(self.columns([lines(str(index + 1)),
-                lines(text_value(name)), lines(text_value(material)), lines(identity),
+                lines(' '.join(text_value(name).splitlines())), lines(space_after_thickness(text_value(material))), lines(identity),
                 lines(status, color=status_color), candidate, pdf,
                 lines(text_value(duplicate) if path else '', max_lines=1), checkbox]),
                 padding=6, height=ROW_HEIGHT, on_click=click,

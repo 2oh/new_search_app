@@ -56,6 +56,10 @@ async def exercise(scope, destination):
     assert mode_form.controls[0].controls[1].controls == [composite.progress, composite.search_button]
     assert len(mode_form.controls[0].controls) == 2
     assert composite.search_pdf_names.label == 'PDFファイル名からも検索' and not composite.search_pdf_names.value
+    search_section = scope['fixed_controls'].content.controls[1]
+    assert search_section.controls[1] is filters
+    assert search_section.spacing == composite.search_controls.spacing
+    assert scope['reference_separator'].height == 2 * composite.query.height + composite.search_controls.spacing
     assert filters.content.controls == [composite.filter_fields, composite.filter_actions]
     assert composite.filter_fields.controls == [composite.ids, composite.start, composite.end, composite.search_pdf_names]
     assert [button.content for button in composite.filter_actions.controls] == [
@@ -73,10 +77,13 @@ async def exercise(scope, destination):
     for field, raw, expected in ((composite.ids, '０００１，１００２　０００３、0004', '0001,1002 0003、0004'),
                                  (composite.start, '２０２６－１２－０９', '2026-12-09'),
                                  (composite.end, '２０２６－Ｗ４９－３', '2026-W49-3')):
-        with patch.object(ft.TextField, 'update'):
-            field.value = raw
-            field.on_change(SimpleNamespace(control=field))
-        assert field.value == expected
+        field.value = raw
+        if field is composite.ids:
+            with patch.object(ft.TextField, 'update'):
+                field.on_change(SimpleNamespace(control=field))
+            assert field.value == expected
+        else:
+            assert field.on_change is None and field.value == raw
         field.value = ""
     assert composite.view.visible and not normal.view.visible and not scope['result_area'].visible
     mode_dropdown = scope['mode_dropdown']
@@ -295,6 +302,10 @@ async def exercise(scope, destination):
     assert {entry['product_id'] for item in composite.results for entry in item['occurrences']} == {'1002'}
     composite.clear_conditions()
     assert not composite.specification.selected
+    with patch.object(composite, 'ensure_catalog', new_callable=AsyncMock) as load_catalog:
+        await composite.search()
+        load_catalog.assert_not_called()
+    assert not composite.results and not composite.selection
     composite.ids.value = '0001'
     composite.query.value = 'SS400'
     await composite.search()
@@ -346,7 +357,17 @@ async def exercise(scope, destination):
     assert filter_panel.apply_button.disabled
     filter_panel.select((), True)
     assert not filter_panel.apply_button.disabled and filter_panel.count_label.value == '対象 1件'
-    filter_panel.apply()
+    dialog = filter_panel.dialog
+    previous_visibility = normal.view.visible
+    normal.view.visible = True
+    with patch.object(normal, 'focus_search_preview', new_callable=AsyncMock) as focus_results:
+        filter_panel.apply()
+        focus_results.assert_not_awaited()
+        await dialog.on_dismiss(SimpleNamespace(data=None))
+        focus_results.assert_awaited_once_with(normal.activation_generation, normal.search_input_revision)
+    assert normal.preview_panel.visible and not normal.preview_stock
+    normal.close_preview()
+    normal.view.visible = previous_visibility
     assert [Path(result['path']).name for result in normal.results] == [first_pdf]
     assert not normal.selection and not filter_panel.is_open
     await normal.choose_folders()
@@ -558,7 +579,7 @@ async def exercise(scope, destination):
     divider.control.on_horizontal_drag_start(SimpleNamespace(global_position=SimpleNamespace(x=600)))
     await divider.control.on_horizontal_drag_end(SimpleNamespace(global_position=SimpleNamespace(x=500)))
     assert abs(composite.preview_panel.width - (panel_width + 100)) < 0.01, (panel_width, composite.preview_panel.width)
-    assert abs(composite.heading.controls[0].controls[3].width - 108) < 0.01
+    assert abs(composite.heading.controls[0].controls[3].width - 64) < 0.01
     assert composite.image.width == composite.preview_panel.width - 16
     assert composite.candidate_index == 0
     divider.adjustment = 10_000
@@ -1002,8 +1023,10 @@ async def serialized_row_lifecycle(destination):
             previous_name = max(81, flexible * 3 / 7 * 0.54)
             pdf_heading = headings[4].content
             button_space = sum(control.width for control in pdf_heading.controls) + pdf_heading.spacing
-            assert abs(headings[4].width - max(button_space, previous_pdf * 0.8)) < 0.01
-            assert abs(headings[2].width + headings[4].width - (previous_name + previous_pdf)) < 0.01
+            assert headings[3].width == 125
+            assert headings[4].width >= button_space
+            assert abs(headings[4].width - min(previous_pdf + 83, max(button_space, previous_pdf * 0.8) + 83)) < 0.01
+            assert abs(headings[2].width + headings[4].width - (previous_name + previous_pdf + 83)) < 0.01
             for row in mode.row_cache.values():
                 assert [cell.width for cell in row['core'].controls] == [cell.width for cell in headings]
         pack(session.get_page_patch())

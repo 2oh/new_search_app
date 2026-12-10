@@ -97,10 +97,10 @@ class CompositeMode(CompositeRows):
         date_filter = ft.InputFilter(allow=True, regex_string=DATE_FILTER)
         self.start = ft.TextField(label='更新日・開始', hint_text='YYYY-MM-DD', tooltip='元Excelの更新日・開始',
                                   text_size=13, content_padding=ft.Padding.symmetric(horizontal=6, vertical=10),
-                                  input_filter=date_filter, on_change=self.normalize_filter_input, on_submit=self.search)
+                                  input_filter=date_filter, on_submit=self.search)
         self.end = ft.TextField(label='更新日・終了', hint_text='YYYY-MM-DD', tooltip='元Excelの更新日・終了',
                                 text_size=13, content_padding=ft.Padding.symmetric(horizontal=6, vertical=10),
-                                input_filter=date_filter, on_change=self.normalize_filter_input, on_submit=self.search)
+                                input_filter=date_filter, on_submit=self.search)
         self.specification = SpecificationFilters(self, self.specification_database)
         self.condition_controls = {}
         self.folder_filter_button = ft.OutlinedButton('架装種別', on_click=self.choose_folders, width=108)
@@ -398,7 +398,19 @@ class CompositeMode(CompositeRows):
             return
         self.close_preview()
         sheet_search = self.active_tab >= 2
+        if not (self.folders or self.sheets or self.specification.selected or
+                any((field.value or '').strip() for field in
+                    (self.query, self.exclude, self.ids, self.start, self.end))):
+            if sheet_search:
+                self.sheet_stock.replace_results([])
+                self.show_sheets(False)
+            else:
+                self.replace_results([])
+            self.message('検索条件を入力してください')
+            self.page.update()
+            return
         search_pdf_names = self.search_pdf_names.value
+        self.message('検索しています…')
         self.progress.visible = True
         self.progress.value = None
         self.normal.set_busy(True, '構成部品表DBを読み込んでいます…')
