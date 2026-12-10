@@ -62,6 +62,51 @@ def find_open_workbook(path, pythoncom, client):
     return None
 
 
+def find_running_excel(pythoncom, client):
+    import pywintypes
+    import win32con
+    import win32gui
+
+    windows = []
+
+    def collect_excel(hwnd, _):
+        if win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd) == 'XLMAIN':
+            windows.append(hwnd)
+        return True
+
+    win32gui.EnumWindows(collect_excel, None)
+    for hwnd in windows:
+        sheets = []
+
+        def collect_sheet(child, _):
+            if win32gui.IsWindowVisible(child) and win32gui.GetClassName(child) == 'EXCEL7':
+                sheets.append(child)
+            return True
+
+        try:
+            win32gui.EnumChildWindows(hwnd, collect_sheet, None)
+        except pywintypes.error:
+            continue
+        for sheet in sheets:
+            try:
+                # Excel exposes the Window object through OBJID_NATIVEOM (-16).
+                _, result = win32gui.SendMessageTimeout(sheet, win32con.WM_GETOBJECT, 0, -16,
+                                                        win32con.SMTO_ABORTIFHUNG, 250)
+                dispatch = pythoncom.ObjectFromLresult(result, pythoncom.IID_IDispatch, 0)
+                return client.Dispatch(dispatch).Application
+            except (pywintypes.error, pythoncom.com_error):
+                # The window may have closed or may be busy in a modal dialog.
+                continue
+
+    try:
+        app = client.GetActiveObject('Excel.Application')
+        return app if app.Visible else None
+    except pythoncom.com_error as exc:
+        if exc.hresult != -2147221021:  # MK_E_UNAVAILABLE
+            raise
+        return None
+
+
 def open_sheet(path, sheet_name):
     path = Path(path).resolve()
     if not path.is_file():
@@ -73,9 +118,11 @@ def open_sheet(path, sheet_name):
     try:
         book = find_open_workbook(path, pythoncom, win32com.client)
         if book is None:
-            new_app = app = win32com.client.DispatchEx('Excel.Application')
-            app.Visible = True
-            app.DisplayAlerts = True
+            app = find_running_excel(pythoncom, win32com.client)
+            if app is None:
+                new_app = app = win32com.client.DispatchEx('Excel.Application')
+                app.Visible = True
+                app.DisplayAlerts = True
             previous_security, previous_events = app.AutomationSecurity, app.EnableEvents
             try:
                 app.AutomationSecurity = 3
