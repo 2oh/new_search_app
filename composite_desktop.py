@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
+import time
 import uuid
 
 
@@ -62,7 +64,7 @@ def find_open_workbook(path, pythoncom, client):
     return None
 
 
-def find_running_excel(pythoncom, client):
+def visible_excel_apps(pythoncom, client):
     import pywintypes
     import win32con
     import win32gui
@@ -93,11 +95,19 @@ def find_running_excel(pythoncom, client):
                 _, result = win32gui.SendMessageTimeout(sheet, win32con.WM_GETOBJECT, 0, -16,
                                                         win32con.SMTO_ABORTIFHUNG, 250)
                 dispatch = pythoncom.ObjectFromLresult(result, pythoncom.IID_IDispatch, 0)
-                return client.Dispatch(dispatch).Application
+                app = client.Dispatch(dispatch).Application
             except (pywintypes.error, pythoncom.com_error):
                 # The window may have closed or may be busy in a modal dialog.
                 continue
 
+            yield app
+            break
+
+
+def find_running_excel(pythoncom, client):
+    app = next(visible_excel_apps(pythoncom, client), None)
+    if app is not None:
+        return app
     try:
         app = client.GetActiveObject('Excel.Application')
         return app if app.Visible else None
@@ -107,6 +117,63 @@ def find_running_excel(pythoncom, client):
         return None
 
 
+def excel_executable():
+    import winreg
+
+    key_path = r'SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe'
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (0, winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                with winreg.OpenKey(hive, key_path, 0, winreg.KEY_READ | view) as key:
+                    executable = Path(winreg.QueryValue(key, None).strip('"'))
+                    if executable.is_file():
+                        return executable
+            except FileNotFoundError:
+                continue
+    raise FileNotFoundError('Excelの通常起動先を取得できません。Excelを先に起動してから、使用ASSYを開いてください。')
+
+
+def start_excel(bootstrap_path, pythoncom, client):
+    from openpyxl import Workbook
+
+    executable = excel_executable()
+    workbook = Workbook()
+    try:
+        workbook.save(bootstrap_path)
+    finally:
+        workbook.close()
+    # A workbook makes the native object model available during normal startup.
+    command = [str(executable), str(bootstrap_path)]
+    if getattr(sys, 'frozen', False):
+        import ctypes
+
+        # Excel must use its own DLLs and must not hold the one-file bundle open.
+        set_dll_directory = ctypes.WinDLL('kernel32', use_last_error=True).SetDllDirectoryW
+        set_dll_directory.argtypes = [ctypes.c_wchar_p]
+        if not set_dll_directory(None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            subprocess.Popen(command)
+        finally:
+            set_dll_directory(sys._MEIPASS)
+    else:
+        subprocess.Popen(command)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        book = find_open_workbook(bootstrap_path, pythoncom, client)
+        if book is not None:
+            return book
+        for app in visible_excel_apps(pythoncom, client):
+            try:
+                for book in app.Workbooks:
+                    if os.path.normcase(book.FullName) == os.path.normcase(str(bootstrap_path)):
+                        return book
+            except (pythoncom.com_error, AttributeError):
+                continue
+        time.sleep(0.2)
+    raise TimeoutError('Excelの起動完了を確認できませんでした。Excelの画面を確認してから、使用ASSYを開き直してください。')
+
+
 def open_sheet(path, sheet_name):
     path = Path(path).resolve()
     if not path.is_file():
@@ -114,31 +181,39 @@ def open_sheet(path, sheet_name):
     import pythoncom
     import win32com.client
     pythoncom.CoInitialize()
-    new_app = app = book = sheet = None
+    startup_dir = bootstrap = app = book = sheet = None
     try:
         book = find_open_workbook(path, pythoncom, win32com.client)
         if book is None:
             app = find_running_excel(pythoncom, win32com.client)
             if app is None:
-                new_app = app = win32com.client.DispatchEx('Excel.Application')
-                app.Visible = True
-                app.DisplayAlerts = True
-            previous_security, previous_events = app.AutomationSecurity, app.EnableEvents
-            try:
-                app.AutomationSecurity = 3
-                app.EnableEvents = False
-                book = app.Workbooks.Open(str(path), UpdateLinks=0, ReadOnly=False, Notify=True)
-            finally:
-                app.AutomationSecurity = previous_security
-                app.EnableEvents = previous_events
+                startup_dir = TemporaryDirectory(prefix='drawing-pdf-excel-', ignore_cleanup_errors=True)
+                bootstrap_path = Path(startup_dir.name) / f'Excel起動用-{uuid.uuid4().hex[:8]}.xlsx'
+                bootstrap = start_excel(bootstrap_path, pythoncom, win32com.client)
+                app = bootstrap.Application
+                book = find_open_workbook(path, pythoncom, win32com.client)
+                if book is not None:
+                    app = book.Application
+            if book is None:
+                previous_security, previous_events = app.AutomationSecurity, app.EnableEvents
+                try:
+                    app.AutomationSecurity = 3
+                    app.EnableEvents = False
+                    book = app.Workbooks.Open(str(path), UpdateLinks=0, ReadOnly=False, Notify=True)
+                finally:
+                    try:
+                        app.EnableEvents = previous_events
+                    finally:
+                        app.AutomationSecurity = previous_security
         else:
             app = book.Application
+        if bootstrap is not None and bootstrap.Saved:
+            bootstrap.Close(False)
+            bootstrap = None
         sheet = book.Worksheets(sheet_name)
         book.Activate()
         sheet.Activate()
         app.Visible = True
-        if new_app is not None:
-            app.UserControl = True
         app.WindowState = -4137
         import ctypes
         from ctypes import wintypes
@@ -147,13 +222,18 @@ def open_sheet(path, sheet_name):
         user32.SetForegroundWindow.argtypes = [wintypes.HWND]
         user32.ShowWindow(app.Hwnd, 3)
         user32.SetForegroundWindow(app.Hwnd)
-    except Exception:
-        if new_app is not None and book is None:
-            new_app.Quit()
-        raise
     finally:
-        sheet = book = app = new_app = None
-        pythoncom.CoUninitialize()
+        try:
+            if bootstrap is not None and bootstrap.Saved:
+                bootstrap.Close(False)
+        except pythoncom.com_error:
+            # Excel may have closed the temporary book while showing an error.
+            pass
+        finally:
+            sheet = book = app = bootstrap = None
+            if startup_dir is not None:
+                startup_dir.cleanup()
+            pythoncom.CoUninitialize()
 
 
 def run_open_sheet(path, sheet_name):
