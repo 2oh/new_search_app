@@ -48,16 +48,19 @@ async def exercise(scope, destination):
     mode_form = scope['mode_form']
     search_row = mode_form.controls[1]
     assert search_row.controls[0] is composite.search_controls
-    assert mode_form.width - search_row.spacing - search_row.controls[1].width == normal.root_display.width
-    assert search_row.vertical_alignment == ft.CrossAxisAlignment.START
-    assert search_row.controls[1].height == composite.query.height + composite.exclude.height + composite.search_controls.spacing
-    assert search_row.controls[1].alignment == ft.Alignment.CENTER_LEFT
+    assert mode_form.width == normal.root_display.width
     filters = composite.filters
-    assert mode_form.controls[0].controls[1].controls == [composite.progress, composite.search_button]
-    assert len(mode_form.controls[0].controls) == 2
+    assert len(mode_form.controls[0].controls) == 1
     assert composite.search_pdf_names.label == 'PDFファイル名からも検索' and not composite.search_pdf_names.value
     search_section = scope['fixed_controls'].content.controls[1]
-    assert search_section.controls[1] is filters
+    criteria_row = scope['criteria_row']
+    assert search_section.controls[1] is criteria_row
+    actions, filter_controls, _, progress = criteria_row.controls
+    assert actions.width == scope['mode_dropdown'].width
+    assert actions.controls == [composite.clear_button, composite.search_button]
+    assert filter_controls is filters and filters.padding.left == 0
+    assert all(button.height == composite.search_button.height for button in composite.filter_actions.controls)
+    assert progress.content is composite.progress
     assert search_section.spacing == composite.search_controls.spacing
     assert scope['reference_separator'].height == 2 * composite.query.height + composite.search_controls.spacing
     assert filters.content.controls == [composite.filter_fields, composite.filter_actions]
@@ -72,19 +75,11 @@ async def exercise(scope, destination):
         for row in filters.content.controls:
             assert left_edge + sum(control.width for control in row.controls) + 3 * row.spacing <= filters.width
         assert width <= filters.width < 1200
-    composite.resize_filter_row(normal.root_display.width, left_edge)
+    composite.resize_filter_row(normal.root_display.width - left_edge)
     assert composite.query.input_filter is None and composite.exclude.input_filter is None
-    for field, raw, expected in ((composite.ids, '０００１，１００２　０００３、0004', '0001,1002 0003、0004'),
-                                 (composite.start, '２０２６－１２－０９', '2026-12-09'),
-                                 (composite.end, '２０２６－Ｗ４９－３', '2026-W49-3')):
-        field.value = raw
-        if field is composite.ids:
-            with patch.object(ft.TextField, 'update'):
-                field.on_change(SimpleNamespace(control=field))
-            assert field.value == expected
-        else:
-            assert field.on_change is None and field.value == raw
-        field.value = ""
+    for field in (composite.ids, composite.start, composite.end):
+        assert field.input_filter is None and field.on_change is None and field.on_selection_change is None
+        assert field.on_submit == composite.search
     assert composite.view.visible and not normal.view.visible and not scope['result_area'].visible
     mode_dropdown = scope['mode_dropdown']
     assert [(option.key, option.text) for option in mode_dropdown.options] == [
@@ -325,68 +320,61 @@ async def exercise(scope, destination):
     assert '200件を超えました' in normal.message.value
     assert not normal.results and not normal.result_table.rows and normal.match_count == 201
     filter_panel = normal.folder_filter
-    count, listing = filter_panel.count_label, filter_panel.listing
-    assert filter_panel.is_open and filter_panel.apply_button.disabled and '201件' in count.value
-    assert filter_panel.dialog.modal and filter_panel.listing.height > 200
-    assert [row.controls[3].value for row in listing.controls] == ['（検索先直下）', 'タイプA', 'タイプB']
-    listing.controls[1].controls[1].on_click(None)
-    child = listing.controls[2].controls[2]
-    child.value = True
-    child.on_change(SimpleNamespace(control=child))
-    assert not filter_panel.apply_button.disabled and count.value == '対象 1件'
-    filter_panel.apply()
-    assert not filter_panel.is_open and len(normal.results) == 1 and len(normal.result_table.rows) == 1
-    assert normal.folder_button.style is normal.folder_active_style
-    normal.select_all()
-    hidden = set(normal.selection)
-    normal.apply_folder_filter({()})
-    normal.select_all()
-    assert len(normal.selection - hidden) == 2 and '非表示のチェック 1件' in normal.message.value
-    with patch.object(normal, 'commit', new_callable=AsyncMock) as commit:
-        await normal.add_selected()
-        assert {i['path'] for i in commit.call_args.args[0]} == {i['path'] for i in normal.results}
-    normal.invert_results()
-    assert normal.selection == hidden
-    normal.apply_folder_filter({(), ('タイプB',)})
-    assert len(normal.results) == 200
-    normal.query.value = ''
-    normal.exclude.value = 'second'
-    await normal.choose_folders()
-    assert filter_panel.is_open and len(normal.results) == 200
-    filter_panel.reset()
-    assert filter_panel.apply_button.disabled
-    filter_panel.select((), True)
-    assert not filter_panel.apply_button.disabled and filter_panel.count_label.value == '対象 1件'
-    dialog = filter_panel.dialog
+    assert not filter_panel.is_open
     previous_visibility = normal.view.visible
     normal.view.visible = True
-    with patch.object(normal, 'focus_search_preview', new_callable=AsyncMock) as focus_results:
+    with patch.object(normal, 'focus_search_preview', new_callable=AsyncMock):
+        await normal.choose_folders()
+        count, listing = filter_panel.count_label, filter_panel.listing
+        assert filter_panel.is_open and not filter_panel.apply_button.disabled and '201件' in count.value
+        assert filter_panel.dialog.modal and filter_panel.listing.height > 200
+        assert [row.controls[3].value for row in listing.controls] == ['（検索先直下）', 'タイプA', 'タイプB']
+        listing.controls[1].controls[1].on_click(None)
+        child = listing.controls[2].controls[2]
+        child.value = True
+        child.on_change(SimpleNamespace(control=child))
+        assert count.value == '索引登録PDF 1件'
         filter_panel.apply()
-        focus_results.assert_not_awaited()
-        await dialog.on_dismiss(SimpleNamespace(data=None))
-        focus_results.assert_awaited_once_with(normal.activation_generation, normal.search_input_revision)
-    assert normal.preview_panel.visible and not normal.preview_stock
+        assert not filter_panel.is_open and not normal.results
+        assert normal.folder_button.style is normal.folder_active_style
+        await normal.search()
+        assert len(normal.results) == 1
+        normal.select_all()
+        checked = set(normal.selection)
+        results = list(normal.results)
+        await normal.choose_folders()
+        filter_panel.reset()
+        filter_panel.select((), True)
+        filter_panel.select(('タイプB',), True)
+        filter_panel.apply()
+        assert normal.results == results and normal.selection == checked
+        await normal.search()
+        assert len(normal.results) == 200 and not normal.selection
+
+        normal.query.value = ''
+        normal.exclude.value = 'second'
+        await normal.choose_folders()
+        filter_panel.reset()
+        assert not filter_panel.apply_button.disabled
+        filter_panel.select((), True)
+        assert filter_panel.count_label.value == '索引登録PDF 2件'
+        filter_panel.apply()
+        assert len(normal.results) == 200
+        with patch.object(normal.exclude, 'focus', new_callable=AsyncMock):
+            await normal.exclude.on_submit(SimpleNamespace(control=normal.exclude))
+        assert [Path(result['path']).name for result in normal.results] == [first_pdf]
+
+        normal.set_folder_selection({('タイプA', '試作')})
+        normal.query.value = 'second'
+        normal.exclude.value = ''
+        await normal.search()
+        assert not normal.results and normal.folder_selection == {('タイプA', '試作')}
+        assert normal.folder_button.style is normal.folder_active_style
+        normal.set_folder_selection(set())
+        await normal.search()
+        assert [Path(result['path']).name for result in normal.results] == [second_pdf]
     normal.close_preview()
     normal.view.visible = previous_visibility
-    assert [Path(result['path']).name for result in normal.results] == [first_pdf]
-    assert not normal.selection and not filter_panel.is_open
-    await normal.choose_folders()
-    normal.query.value = 'second'
-    normal.query.on_change(None)
-    assert not filter_panel.is_open and len(normal.results) == 1
-    normal.apply_folder_filter({('タイプA', '試作')})
-    normal.exclude.value = ''
-    await normal.search()
-    assert [Path(result['path']).name for result in normal.results] == [second_pdf]
-    assert normal.folder_selection == set() and normal.folder_button.style is None
-    assert normal.folder_button.content == 'フォルダで絞り込み'
-    assert '該当しないフォルダ条件を解除' in normal.message.value
-    normal.query.value = ''
-    normal.exclude.value = 'extra'
-    normal.folder_selection = {('タイプA', '試作')}
-    await normal.search()
-    assert not normal.folder_selection and not normal.results
-    assert 'フォルダを選択してください' in normal.message.value
     for path in (*bulk.glob('*.pdf'), *sample.glob('*.pdf')):
         path.unlink()
     pdf_catalog.ingest(pdfs, normal.index_database)

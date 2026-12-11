@@ -5,22 +5,20 @@ import flet as ft
 
 
 class FolderFilter:
-    def __init__(self, page, limit):
-        self.page, self.limit = page, limit
+    def __init__(self, page):
+        self.page = page
         self.draft, self.expanded = set(), set()
         self.matches = self.on_apply = self.dialog = None
-        self.require_folder = False
         self.children, self.counts = {}, {}
 
     @property
     def is_open(self):
         return self.dialog is not None
 
-    def open(self, matches, selected, *, require_folder, on_apply, on_dismiss=None):
+    def open(self, matches, selected, *, on_apply):
         self.close()
         self.matches = matches
         self.on_apply = on_apply
-        self.require_folder = require_folder
         children = defaultdict(set)
         counts = defaultdict(int)
         for folder, records in matches.by_folder.items():
@@ -41,11 +39,9 @@ class FolderFilter:
         self.count_label = ft.Text(size=13)
         self.apply_button = ft.Button('適用', on_click=self.apply)
 
-        async def dismissed(event):
+        def dismissed(event):
             if self.dialog is dialog:
                 self.clear()
-            if on_dismiss:
-                await on_dismiss()
 
         dialog = ft.AlertDialog(title=ft.Text('フォルダで絞り込み'), modal=True, on_dismiss=dismissed,
             content=ft.Column([ft.Text('複数選択できます。親フォルダを選ぶと配下も対象になります。', size=13),
@@ -111,10 +107,7 @@ class FolderFilter:
                 pending.extend(reversed(self.children.get(node, ())))
         self.listing.controls = rows or [ft.Text('該当するフォルダがありません', size=13)]
         count = self.matches.count(self.draft)
-        needs_folder = self.require_folder and not self.draft
-        self.apply_button.disabled = needs_folder or count > self.limit
-        self.count_label.value = (f'フォルダを選択（索引の該当 {count:,}件）' if needs_folder else
-            f'対象 {count:,}件' + (f'（{self.limit}件以下に絞ってください）' if count > self.limit else ''))
+        self.count_label.value = f'索引登録PDF {count:,}件'
         self.page.update()
 
     def reset(self, event=None):

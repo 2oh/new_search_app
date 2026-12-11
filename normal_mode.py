@@ -71,9 +71,9 @@ class NormalMode(NormalPreview):
             self.items = []
             self.load_error = f'ストックを読み込めません。保存データを保護するため変更を停止しています：{exc}'
         self.results, self.selection, self.metadata = [], set(), {}
-        self.folder_matches, self.folder_selection = None, set()
+        self.folder_choices, self.folder_selection = None, set()
         self.match_count = self.filtered_count = 0
-        self.loaded_terms = None
+        self.applied_folders = set()
         self.files, self.index_folder = None, None
         self.preview_generation = 0
         self.activation_generation = 0
@@ -86,7 +86,7 @@ class NormalMode(NormalPreview):
                                     expand=True, on_submit=self.submit_search)
         self.search_button = ft.Button('検索', on_click=self.search, style=button_style)
         self.search_indicator = ft.ProgressBar(width=160, height=6, value=None, visible=False)
-        self.folder_filter = FolderFilter(page, PDF_RESULT_LIMIT)
+        self.folder_filter = FolderFilter(page)
         self.folder_button = ft.OutlinedButton('フォルダで絞り込み', icon=ft.Icons.ARROW_DROP_DOWN,
                                                on_click=self.choose_folders)
         self.folder_active_style = ft.ButtonStyle(
@@ -96,8 +96,7 @@ class NormalMode(NormalPreview):
         for field in (self.query, self.exclude):
             field.on_click = self.record_search_input
             field.always_call_on_tap = True
-        self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude]),
-                                          ft.Row([self.folder_button])], expand=True, spacing=6)
+        self.search_controls = ft.Column([ft.Row([self.query]), ft.Row([self.exclude])], expand=True, spacing=6)
         self.clear_button = ft.OutlinedButton('条件クリア', on_click=self.clear_conditions)
         self.export_button = ft.Button('PDF出力', on_click=self.export, style=button_style)
         self.open_button = ft.Button('PDFを開く', on_click=self.open_selected, style=button_style)
@@ -207,9 +206,9 @@ class NormalMode(NormalPreview):
                 self.activation_generation += 1
                 self.close_preview()
                 self.results, self.selection = [], set()
-                self.folder_matches, self.folder_selection = None, set()
+                self.folder_choices, self.folder_selection = None, set()
                 self.match_count = self.filtered_count = 0
-                self.loaded_terms = None
+                self.applied_folders = set()
                 self.files = None
             if changed and self.on_pdf_updated:
                 self.on_pdf_updated()
@@ -356,7 +355,7 @@ class NormalMode(NormalPreview):
         if not terms[0] and not self.folder_selection:
             self.results = []
             self.selection.clear()
-            self.folder_matches = self.loaded_terms = None
+            self.applied_folders.clear()
             self.match_count = self.filtered_count = 0
             self.tabs.selected_index = 0
             self.update_tab_actions()
@@ -375,12 +374,8 @@ class NormalMode(NormalPreview):
         if generation != self.activation_generation:
             return
         self.selection.clear()
-        self.install_matches(matches, terms)
-        self.auto_preview = True
-        self.apply_folder_filter(self.folder_selection)
-        if self.filtered_count > PDF_RESULT_LIMIT:
-            self.open_folder_filter(matches, terms)
-        elif self.results:
+        self.show_search_results(matches)
+        if self.results:
             await self.focus_search_preview(generation, input_revision)
 
     async def focus_search_preview(self, generation, input_revision):
@@ -415,17 +410,11 @@ class NormalMode(NormalPreview):
             self.set_busy(False)
             self.page.update()
 
-    def install_matches(self, matches, terms):
-        self.index_root = str(matches.root)
-        self.files, self.index_folder = None, path_key(self.index_root)
-        self.folder_matches, self.loaded_terms = matches, terms
-        self.match_count = matches.count(set())
-
     def folder_result_message(self):
         if self.filtered_count > PDF_RESULT_LIMIT:
             return f'検索結果が{PDF_RESULT_LIMIT}件を超えました（対象{self.filtered_count:,}件）。条件を絞ってください'
         hidden = len(self.selection - self.result_keys())
-        filtered = f'（全{self.match_count:,}件から絞り込み）' if self.folder_selection else ''
+        filtered = f'（全{self.match_count:,}件から絞り込み）' if self.applied_folders else ''
         checks = f'（非表示のチェック {hidden:,}件）' if hidden else ''
         return f'検索結果：{len(self.results):,}件{filtered}{checks}'
 
@@ -435,42 +424,31 @@ class NormalMode(NormalPreview):
         if self.folder_filter.is_open:
             self.dismiss_folder_filter()
             return
-        try:
-            terms = self.search_terms()
-            if self.loaded_terms == terms:
-                matches = self.folder_matches
-            else:
-                self.activation_generation += 1
-                matches = await self.scan_folders(terms)
-        except Exception as exc:
-            self.report_error(f'フォルダを読み込めません：{exc}')
-            return
-        self.message.value = self.folder_result_message()
-        self.open_folder_filter(matches, terms)
-
-    def open_folder_filter(self, matches, terms):
-        focus_after_dismiss = None
-
-        async def restore_focus():
-            if focus_after_dismiss is not None:
-                await self.focus_search_preview(*focus_after_dismiss)
-
-        def apply(selection):
-            nonlocal focus_after_dismiss
-            if self.busy():
+        generation = self.activation_generation
+        if self.folder_choices is None:
+            previous_message = self.message.value
+            self.set_busy(True, 'フォルダ一覧を読み込んでいます…', keep_search_inputs=True)
+            try:
+                _, choices = await asyncio.to_thread(
+                    pdf_catalog.search_folders, self.index_database, (), allow_empty=True)
+            except Exception as exc:
+                self.report_error(f'フォルダを読み込めません：{exc}')
                 return
-            if self.folder_matches is not matches:
-                self.selection.clear()
-                self.install_matches(matches, terms)
-            self.activation_generation += 1
-            self.auto_preview = True
-            self.close_folder_filter()
-            self.apply_folder_filter(selection)
-            if self.results:
-                focus_after_dismiss = (self.activation_generation, self.search_input_revision)
+            finally:
+                self.set_busy(False)
+            if generation != self.activation_generation or not self.view.visible:
+                return
+            self.folder_choices = choices
+            self.message.value = previous_message
 
-        self.folder_filter.open(matches, self.folder_selection, require_folder=not terms[0],
-                                on_apply=apply, on_dismiss=restore_focus)
+        self.folder_filter.open(self.folder_choices, self.folder_selection, on_apply=self.set_folder_selection)
+
+    def set_folder_selection(self, selection):
+        self.folder_selection = set(selection)
+        self.close_folder_filter()
+        self.update_folder_button()
+        self.message.value = 'フォルダ条件を設定しました。検索を押すと結果を更新します'
+        self.page.update()
 
     def close_folder_filter(self):
         self.folder_filter.close()
@@ -494,34 +472,26 @@ class NormalMode(NormalPreview):
         self.exclude.value = ''
         self.close_folder_filter()
         self.folder_selection = set()
-        # The current result rows stay on screen; detach them from the cleared
-        # query/filter cache so the count no longer claims a filter is active.
-        self.folder_matches = None
-        self.loaded_terms = None
-        self.match_count = self.filtered_count = len(self.results)
-        self.render(results_only=True)
-        self.message.value = self.folder_result_message()
+        self.update_folder_button()
+        self.message.value = '条件をクリアしました。検索を押すと結果を更新します'
         self.page.update()
 
-    def apply_folder_filter(self, selected):
-        selected = set(selected)
-        self.folder_selection = self.folder_matches.valid_selection(selected)
-        needs_folder = not self.loaded_terms[0] and not self.folder_selection
-        if needs_folder:
-            self.filtered_count, self.results = 0, []
-        else:
-            self.filtered_count, self.results = self.folder_matches.results(self.folder_selection, PDF_RESULT_LIMIT)
+    def show_search_results(self, matches):
+        self.index_root = str(matches.root)
+        self.files, self.index_folder = None, path_key(self.index_root)
+        self.applied_folders = set(self.folder_selection)
+        self.match_count = matches.count(set())
+        self.filtered_count, self.results = matches.results(self.applied_folders, PDF_RESULT_LIMIT)
         self.tabs.selected_index = 0
         self.update_tab_actions()
         self.metadata.update({path_key(item['path']): item for item in self.results})
         self.render(results_only=True)
-        if self.results and self.auto_preview and self.view.visible:
+        self.auto_preview = True
+        if self.results and self.view.visible:
             self.show_preview(self.results, is_stock=False)
         else:
             self.close_preview()
-        self.message.value = ('フォルダを選択してください。' if needs_folder else self.folder_result_message())
-        if selected - self.folder_selection:
-            self.message.value += '（該当しないフォルダ条件を解除しました）'
+        self.message.value = self.folder_result_message()
         self.page.update()
 
     @staticmethod
@@ -546,15 +516,18 @@ class NormalMode(NormalPreview):
         except (ValueError, OSError):
             return str(Path(path).parent)
 
-    def render(self, results_only=False):
-        stacked = {path_key(item['path']) for item in self.items}
-        self.selection.difference_update(stacked)
-        output_count = sum(i['selected'] for i in self.items)
+    def update_folder_button(self):
         self.folder_button.content = (f'フォルダで絞り込み（{len(self.folder_selection)}）'
                                       if self.folder_selection else 'フォルダで絞り込み')
         self.folder_button.style = self.folder_active_style if self.folder_selection else None
         self.folder_button.tooltip = '\n'.join(' / '.join(folder) or '（検索先直下）'
                                                for folder in sorted(self.folder_selection)) or None
+
+    def render(self, results_only=False):
+        stacked = {path_key(item['path']) for item in self.items}
+        self.selection.difference_update(stacked)
+        output_count = sum(i['selected'] for i in self.items)
+        self.update_folder_button()
         self.result_tab.label = self.header('検索結果', len(self.results), ft.Colors.PRIMARY)
         self.stack_tab.label.controls[1].content.value = str(len(self.items))
         self.export_button.disabled = self.busy() or self.pending_selection > 0 or not output_count or bool(self.load_error)

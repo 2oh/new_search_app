@@ -32,7 +32,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.40"
+APP_VERSION = "v1.4.41"
 PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -949,21 +949,22 @@ def main(page: ft.Page):
         composite_active = mode_dropdown.value == '複合'
         normal_active = mode_dropdown.value == "PDFファイル名"
         manual_field = composite_mode.search_controls if composite_active else normal_mode.search_controls
-        clear_button = composite_mode.clear_button if composite_active else normal_mode.clear_button
-        search_actions = ([composite_mode.progress, composite_mode.search_button] if composite_active else
-                          [normal_mode.search_indicator, normal_mode.search_button])
+        mode = composite_mode if composite_active else normal_mode
         mode_form.controls = [
-            ft.Column([mode_dropdown] + ([] if bom_active else [ft.Row(
-                search_actions, height=search_field_height, vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                alignment=ft.MainAxisAlignment.END, spacing=8)]), spacing=6, width=mode_dropdown.width),
-            excel_control_row if bom_active else ft.Row([
-                manual_field, ft.Container(clear_button, width=mode_action_width,
-                    height=2 * search_field_height + manual_field.spacing, alignment=ft.Alignment.CENTER_LEFT),
-            ], expand=True, spacing=mode_action_gap, vertical_alignment=ft.CrossAxisAlignment.START),
+            ft.Column([mode_dropdown], width=mode_dropdown.width),
+            excel_control_row if bom_active else ft.Row([manual_field], expand=True),
         ]
-        # The top folder field ends at the same point as the entry fields, before the action buttons.
-        mode_form.width = normal_mode.root_display.width + mode_action_gap + mode_action_width
-        composite_mode.resize_filter_row(normal_mode.root_display.width, mode_dropdown.width + mode_form.spacing)
+        mode_form.width = normal_mode.root_display.width + (mode_action_gap + mode_action_width if bom_active else 0)
+        left_edge = mode_dropdown.width + mode_form.spacing
+        composite_mode.resize_filter_row(normal_mode.root_display.width - left_edge)
+        criteria_row.visible = not bom_active
+        criteria_row.controls = [
+            ft.Row([mode.clear_button, mode.search_button], width=mode_dropdown.width, spacing=8),
+            composite_mode.filters if composite_active else normal_mode.folder_button,
+            ft.Container(expand=True),
+            ft.Container(composite_mode.progress if composite_active else normal_mode.search_indicator,
+                         height=40, alignment=ft.Alignment.CENTER),
+        ]
         set_excel_ui_enabled(bom_active)
 
         status_slot = (bom_status_slot if bom_active else
@@ -3091,7 +3092,7 @@ def main(page: ft.Page):
                         table_header, table_area, exit_button,
                         normal_mode.view, composite_mode.view,
                         normal_mode.search_button,
-                        composite_mode.search_button, composite_mode.filters]
+                        composite_mode.search_button, composite_mode.filters, criteria_row]
             if keep_search_inputs:
                 # Startup fetch should not disable a focused TextField and drop the native caret.
                 controls.extend((normal_mode.folder_button, normal_mode.clear_button, composite_mode.clear_button))
@@ -3604,7 +3605,7 @@ def main(page: ft.Page):
     composite_mode = CompositeMode(page, normal_mode, rules=config.get("search_exclusion_rules", []),
         button_style=BUTTON_STYLE_PRIMARY, selection_style=BUTTON_STYLE_SECONDARY)
     def lock_preview_controls(visible):
-        mode_form.disabled = folder_settings_row.disabled = reference_panel.disabled = visible
+        mode_form.disabled = folder_settings_row.disabled = reference_panel.disabled = criteria_row.disabled = visible
         data_settings_button.disabled = data_sync_control.disabled = visible
 
     async def restore_preview_focus():
@@ -3627,7 +3628,7 @@ def main(page: ft.Page):
     install_search_help((normal_mode.query, composite_mode.query),
                         (normal_mode.exclude, composite_mode.exclude))
     for field in (normal_mode.query, normal_mode.exclude, composite_mode.query,
-                  composite_mode.exclude, composite_mode.ids, composite_mode.start, composite_mode.end):
+                  composite_mode.exclude):
         input_focus.bind(field, select_all=True)
     for field in (normal_mode.publish_field, output_folder_field):
         input_focus.bind(field)
@@ -3688,11 +3689,19 @@ def main(page: ft.Page):
     mode_row.controls = [mode_form, reference_separator, reference_panel, reference_actions]
     folder_settings_row.controls[0] = normal_mode.root_display
 
+    criteria_row = ft.Row(spacing=mode_form.spacing, vertical_alignment=ft.CrossAxisAlignment.END)
+    for button in (normal_mode.folder_button, *composite_mode.filter_actions.controls):
+        button.height = 40
+    for mode in (normal_mode, composite_mode):
+        mode.clear_button.width = 120
+        mode.search_button.width = 76
+        mode.clear_button.height = mode.search_button.height = 40
+
     fixed_controls = ft.Container(
         content=ft.Column(
             [
                 folder_settings_row,
-                ft.Column([mode_row, composite_mode.filters], spacing=6),
+                ft.Column([mode_row, criteria_row], spacing=6),
 
                 ft.Divider(height=1),
 
@@ -3750,8 +3759,10 @@ def main(page: ft.Page):
 
     def on_page_resize(e):
         normal_mode.resize_settings()
-        mode_form.width = normal_mode.root_display.width + mode_action_gap + mode_action_width
-        composite_mode.resize_filter_row(normal_mode.root_display.width, mode_dropdown.width + mode_form.spacing)
+        mode_form.width = normal_mode.root_display.width
+        if mode_dropdown.value == "構成部品表":
+            mode_form.width += mode_action_gap + mode_action_width
+        composite_mode.resize_filter_row(normal_mode.root_display.width - mode_dropdown.width - mode_form.spacing)
         if mode_dropdown.value == "PDFファイル名":
             normal_mode.resize()
             page.update()

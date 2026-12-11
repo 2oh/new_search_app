@@ -79,7 +79,7 @@ async def run(root):
                 normal.refresh_index_label()
                 assert normal.search_controls.controls[0].controls == [normal.query]
                 assert normal.search_controls.controls[1].controls == [normal.exclude]
-                assert normal.search_controls.controls[2].controls == [normal.folder_button]
+                assert len(normal.search_controls.controls) == 2
                 assert normal.tab_content.controls[1].bgcolor is None
                 assert isinstance(normal.tab_content, app.ft.Stack)
                 assert normal.clear_button not in normal.search_controls.controls
@@ -163,10 +163,14 @@ async def run(root):
                 assert normal.status_slot.content is scope['message']
                 assert normal.toolbar.controls == [normal.status_slot, normal.toolbar_actions]
                 assert not scope['bom_status_slot'].visible
-                assert normal.search_button.height is None and scope['composite_mode'].search_button.height is None
+                assert normal.search_button.height == scope['composite_mode'].search_button.height == 40
                 mode_form = scope['mode_form']
-                assert mode_form.controls[0].controls[1].height == 48
-                assert mode_form.controls[0].controls[1].controls == [normal.search_indicator, normal.search_button]
+                assert len(mode_form.controls[0].controls) == 1
+                actions, folders, _, progress = scope['criteria_row'].controls
+                assert actions.width == scope['mode_dropdown'].width
+                assert actions.controls == [normal.clear_button, normal.search_button]
+                assert folders is normal.folder_button and folders.height == normal.search_button.height
+                assert progress.content is normal.search_indicator
                 assert scope['settings_action_row'] not in scope['mode_row'].controls
                 assert scope['excel_control_row'] not in mode_form.controls
                 scope['search_folder_field'].value = str(pdfs)
@@ -330,7 +334,7 @@ async def run(root):
                 clear_results = list(normal.results)
                 clear_stock = [dict(item) for item in normal.items]
                 normal.folder_selection = {('nested',)}
-                normal.open_folder_filter(normal.folder_matches, normal.loaded_terms)
+                await normal.choose_folders()
                 assert normal.folder_filter.is_open
                 normal.query.value = 'F123'
                 normal.exclude.value = 'AL'
@@ -338,7 +342,7 @@ async def run(root):
                 assert normal.query.value == normal.exclude.value == ''
                 assert normal.folder_selection == set() and not normal.folder_filter.is_open
                 assert normal.results == clear_results and normal.items == clear_stock
-                assert normal.match_count == normal.filtered_count == len(clear_results)
+                assert normal.filtered_count == len(clear_results)
                 assert '絞り込み' not in scope['message'].value
                 normal.exclude.value = ''
                 normal.select_all()
@@ -432,10 +436,8 @@ async def run(root):
                     assert scope['excel_control_row'] not in mode_form.controls
                     search_row = mode_form.controls[1]
                     assert search_row.controls[0] is normal.search_controls
-                    assert mode_form.width - search_row.spacing - search_row.controls[1].width == normal.root_display.width
-                    assert search_row.vertical_alignment == app.ft.CrossAxisAlignment.START
-                    assert search_row.controls[1].height == normal.query.height + normal.exclude.height + normal.search_controls.spacing
-                    assert search_row.controls[1].alignment == app.ft.Alignment.CENTER_LEFT
+                    assert mode_form.width == normal.root_display.width
+                    assert scope['criteria_row'].controls[0].controls == [normal.clear_button, normal.search_button]
                     assert not normal.preview_panel.visible
                     assert len(normal.result_table.columns) == 5
                     assert len(normal.stack_table.columns) == len(normal.result_table.columns) + 1

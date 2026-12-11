@@ -29,8 +29,6 @@ HIDE_PDF_PREVIEW = 'PDFプレビューを閉じる'
 PDF_CANDIDATE_HEIGHT = 44
 PART_RESULT_LIMIT = 200
 SHEET_RESULT_LIMIT = 100
-VEHICLE_FILTER = r'[0-9０-９,，、\s]'
-DATE_FILTER = r'[0-9０-９WＷ\-－\s]'
 HALFWIDTH_INPUT = str.maketrans('０１２３４５６７８９，－Ｗ　', '0123456789,-W ')
 
 
@@ -91,16 +89,13 @@ class CompositeMode(CompositeRows):
         self.progress = ft.ProgressBar(value=None, visible=False, width=140)
         self.search_button = ft.Button('検索', width=76, on_click=self.search)
         self.clear_button = ft.OutlinedButton('条件クリア', on_click=self.clear_conditions)
-        self.ids = ft.TextField(label='車番', hint_text='0001, 1002',
-                                input_filter=ft.InputFilter(allow=True, regex_string=VEHICLE_FILTER),
-                                on_change=self.normalize_filter_input, on_submit=self.search)
-        date_filter = ft.InputFilter(allow=True, regex_string=DATE_FILTER)
+        self.ids = ft.TextField(label='車番', hint_text='0001, 1002', on_submit=self.search)
         self.start = ft.TextField(label='更新日・開始', hint_text='YYYY-MM-DD', tooltip='元Excelの更新日・開始',
                                   text_size=13, content_padding=ft.Padding.symmetric(horizontal=6, vertical=10),
-                                  input_filter=date_filter, on_submit=self.search)
+                                  on_submit=self.search)
         self.end = ft.TextField(label='更新日・終了', hint_text='YYYY-MM-DD', tooltip='元Excelの更新日・終了',
                                 text_size=13, content_padding=ft.Padding.symmetric(horizontal=6, vertical=10),
-                                input_filter=date_filter, on_submit=self.search)
+                                on_submit=self.search)
         self.specification = SpecificationFilters(self, self.specification_database)
         self.condition_controls = {}
         self.folder_filter_button = ft.OutlinedButton('架装種別', on_click=self.choose_folders, width=108)
@@ -255,13 +250,6 @@ class CompositeMode(CompositeRows):
 
     async def choose_sheets(self, event=None):
         await self.choose('sheets', 'ASSY種別')
-
-    def normalize_filter_input(self, event):
-        field = event.control
-        normalized = field.value.translate(HALFWIDTH_INPUT)
-        if normalized != field.value:
-            field.value = normalized
-            field.update()
 
     def resize_filter_row(self, right_edge, left_edge=0):
         vehicle_width, date_width = 130, 150
