@@ -7,8 +7,17 @@ import tempfile
 import unicodedata
 
 
+HIRAGANA = re.compile('[\u3041-\u3096\u3099\u309a\u309d\u309e]+')
+HIRAGANA_TO_KATAKANA = {code: code + 0x60 for code in (*range(0x3041, 0x3097), 0x309d, 0x309e)}
+
+
+def fold_search_kana(text):
+    """Match hiragana and katakana after the caller's existing NFKC normalization."""
+    return HIRAGANA.sub(lambda kana: unicodedata.normalize('NFC', kana[0].translate(HIRAGANA_TO_KATAKANA)), text)
+
+
 def parse_search_query(text):
-    text = unicodedata.normalize('NFKC', str(text or ''))
+    text = fold_search_kana(unicodedata.normalize('NFKC', str(text or '')))
     quoted, slash_mode = False, False
     for char in text:
         if char == '"':
@@ -34,7 +43,7 @@ def parse_search_query(text):
 
 
 class SearchTerms:
-    """Match parsed terms against text already normalized with NFKC and casefold."""
+    """Match parsed terms against text normalized for width, case and kana."""
 
     def __init__(self, words):
         self.substrings = []
@@ -74,7 +83,7 @@ def search_files(words, files, progress_callback=None):
         progress_callback(0, total)
     for number, path in enumerate(files, 1):
         path = Path(path)
-        stem = unicodedata.normalize('NFKC', path.stem).casefold()
+        stem = fold_search_kana(unicodedata.normalize('NFKC', path.stem).casefold())
         if terms.matches_all(stem):
             results.append(file_info(str(path.absolute())))
         if progress_callback and (number % 100 == 0 or number == total):

@@ -14,7 +14,7 @@ import unicodedata
 import uuid
 from urllib.parse import quote
 
-from normal_search import SearchLimitExceeded, SearchTerms, path_key
+from normal_search import SearchLimitExceeded, SearchTerms, fold_search_kana, path_key
 from publish_retention import commit_publication
 
 VERSION = '1'
@@ -247,7 +247,7 @@ def matching_rows(database, words, excludes, progress_callback, *, allow_empty=F
             if progress_callback:
                 progress_callback(0, total)
             for number, row in enumerate(db.execute('SELECT path, stem, mtime_ns FROM files'), 1):
-                stem = row['stem']
+                stem = fold_search_kana(row['stem'])
                 if (words or allow_empty) and included_terms.matches_all(stem) and not excluded_terms.matches_any(stem):
                     yield row['path'], row['mtime_ns']
                 if progress_callback and (number % 100 == 0 or number == total):

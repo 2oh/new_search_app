@@ -10,7 +10,7 @@ import shutil
 import unicodedata
 import uuid
 
-from normal_search import SearchLimitExceeded, SearchTerms, parse_search_query, path_key
+from normal_search import SearchLimitExceeded, SearchTerms, fold_search_kana, parse_search_query, path_key
 from part_rules import (DEFAULT_RULES, FULLWIDTH_ALNUM, compact_material, display_material,
                         eligible, fullwidth_part_name, normalize_identifier, part_key, pdf_keyword)
 from pdf_catalog import connect, digest, operation_lock
@@ -48,7 +48,7 @@ def prepare_pdf_search(paths, *, contains='', excludes='', progress=None):
         if progress and (index == 1 or index % 500 == 0 or index == total):
             progress((f'PDFファイル名の検索：{index}/{total}件', index / total))
         stem = Path(path).stem
-        text = normalized(stem)
+        text = fold_search_kana(normalized(stem))
         if excluded_terms.matches_any(text):
             continue
         candidates.append(path)
@@ -207,6 +207,7 @@ class Catalog:
             row['assy'] = self.assy_aliases.get(row['sheet'], row['sheet'])
             if row['assy'] != row['sheet']:
                 row['search_text'] += '\0' + normalized(row['assy'])
+            row['search_text'] = fold_search_kana(row['search_text'])
             match = re.match(r'([0-9]{4})(?![0-9])', row['filename'])
             row['product_id'] = match[1] if match else ''
             row['key'] = part_key(identifier, material, row['path'], row['sheet'], row['row_number'])

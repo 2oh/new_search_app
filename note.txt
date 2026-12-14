@@ -9400,6 +9400,86 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 ・RELEASE_NOTES.txt
 
 
+2026/12/14
+
+【v1.4.43 かな検索と検索画面の配置】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.43
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+1. PDFファイル名で「さんぷる」「サンプル」「ｻﾝﾌﾟﾙ」を順に検索する。
+   いずれも「作図照合サンプル【８２４６１０３】.pdf」が元の表記で表示される。
+   検索文字列を「作図」、除く文字列を「さんぷる」にすると、このPDFが除外される。
+2. 複合で「PDFファイル名からも検索」をオフにし、ほかの条件を空にする。
+   「ぶらけっと」「ブラケット」「ﾌﾞﾗｹｯﾄ」で部品と件数が一致することを確認する。
+   「SS400」のみで検索し、PG「U123」・材料「SS400」の使用ASSYに車番0001・1002・1003があることを確認する。
+   除く文字列に「ぶらけっと」を追加して再検索し、同じ部品の使用ASSYに1002（F1002）だけが残ることを確認する。
+   代表品名はDB全体から決まるため「ブラケット」のままで正常。1002の元シート「ASSY2」の2～4行目は「取付金具」。
+3. 両モードで検索中の表示が条件クリア・検索の直上にあることを確認する。
+   短い検索では一瞬で消えることがある。
+   最大化と縮小を切り替え、参照データと最新データ取得の距離や重なりを確認する。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログや、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "fix: match kana variants and align search status"
+git push -u origin codex/ui-v1.4.43
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.43
+git push origin main
+git tag --list v1.4.43
+git ls-remote --tags origin refs/tags/v1.4.43
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.43 -m "Release v1.4.43"
+git push origin v1.4.43
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1443-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.43).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.43を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.43).exe
+・RELEASE_NOTES.txt
+【現地での継続確認（v1.4.42）】
+Excel未起動から使用ASSYで元ブックを開き、次に普段どおりテスト用の貼り付け先を開く。
+数式付きの行をコピーし、貼り付け先で「コピーしたセルの挿入」を選び、数式と既存行の繰り下げを確認する。
+
+
+
+
 
 
 

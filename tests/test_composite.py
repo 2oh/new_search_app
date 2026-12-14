@@ -191,7 +191,7 @@ class CompositeTests(unittest.TestCase):
         original = self.database.read_bytes()
         model = catalog.Catalog(self.database)
         self.assertTrue(model.search(ids='0001', contains='SS400'))
-        for query in (halfwidth, fullwidth, 'ギヤ A-1'):
+        for query in (halfwidth, fullwidth, 'ギヤ A-1', 'ぎや A-1', 'き\u3099や A-1'):
             group, = model.search(contains=f'"{query}"')
             self.assertEqual((group['name'], group['identifier'], group['material']), (fullwidth, 'U123', 'SS400'))
             self.assertEqual({o['product_id'] for o in group['occurrences']}, {'0001', '1003'})
@@ -201,6 +201,17 @@ class CompositeTests(unittest.TestCase):
         guide, = model.search(contains='ガイド')
         self.assertEqual(guide['name'], fullwidth)
         self.assertEqual(self.database.read_bytes(), original)
+
+        paths = [self.root/'ｷﾞﾔ 8246103.pdf', self.root/'ギヤ 87654321.pdf',
+                 self.root/'ぎや 3333333.pdf', self.root/'ぎやA 4444444.pdf']
+        for query in ('ぎや$', 'ギヤ$', 'ｷﾞﾔ$'):
+            candidates, matches = catalog.prepare_pdf_search(paths, contains=query)
+            self.assertEqual(paths, candidates)
+            self.assertEqual({str(path) for path in paths[:3]},
+                             {value for files in matches.values() for value in files})
+            candidates, matches = catalog.prepare_pdf_search(paths, contains='ぎや', excludes=query)
+            self.assertEqual(paths[3:], candidates)
+            self.assertEqual({'4444444': [str(paths[3])]}, matches)
 
         items = stock.add([], [group])
         items[0]['name'] = halfwidth

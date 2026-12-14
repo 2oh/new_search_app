@@ -159,6 +159,7 @@ async def run(root):
                 assert normal.publish_button.content == 'フォルダを選択'
                 assert scope['reference_actions'].controls[0] is scope['data_settings_button']
                 assert scope['reference_actions'].controls[1].controls == [scope['data_sync_control'], scope['exit_button']]
+                assert scope['reference_actions'].controls[1].alignment == app.ft.MainAxisAlignment.SPACE_BETWEEN
                 assert scope['data_sync_control'].content is normal.sync_button
                 assert normal.status_slot.content is scope['message']
                 assert normal.toolbar.controls == [normal.status_slot, normal.toolbar_actions]
@@ -166,9 +167,11 @@ async def run(root):
                 assert normal.search_button.height == scope['composite_mode'].search_button.height == 40
                 mode_form = scope['mode_form']
                 assert len(mode_form.controls[0].controls) == 1
-                actions, folders, _, progress = scope['criteria_row'].controls
+                actions, folders = scope['criteria_row'].controls
                 assert actions.width == scope['mode_dropdown'].width
-                assert actions.controls == [normal.clear_button, normal.search_button]
+                progress, buttons = actions.controls
+                assert buttons.controls == [normal.clear_button, normal.search_button]
+                assert progress.width == sum(button.width for button in buttons.controls) + buttons.spacing
                 assert folders is normal.folder_button and folders.height == normal.search_button.height
                 assert progress.content is normal.search_indicator
                 assert scope['settings_action_row'] not in scope['mode_row'].controls
@@ -428,6 +431,8 @@ async def run(root):
                 assert scope['message'].value == normal.load_error
                 normal.load_error = ''
                 assert normal.items == selected
+                left_widths = {}
+                right_width = sum(control.width for control in scope['mode_row'].controls[1:])
                 for width in (800, 1000, 1200, 1920, 1699, 1700):
                     page.width = width
                     scope['on_page_resize'](None)
@@ -436,8 +441,10 @@ async def run(root):
                     assert scope['excel_control_row'] not in mode_form.controls
                     search_row = mode_form.controls[1]
                     assert search_row.controls[0] is normal.search_controls
-                    assert mode_form.width == normal.root_display.width
-                    assert scope['criteria_row'].controls[0].controls == [normal.clear_button, normal.search_button]
+                    left_widths[width] = mode_form.width
+                    assert right_width == sum(control.width for control in scope['mode_row'].controls[1:])
+                    assert scope['criteria_row'].controls[0].controls[1].controls == [
+                        normal.clear_button, normal.search_button]
                     assert not normal.preview_panel.visible
                     assert len(normal.result_table.columns) == 5
                     assert len(normal.stack_table.columns) == len(normal.result_table.columns) + 1
@@ -459,6 +466,7 @@ async def run(root):
                     assert normal.stack_table.columns[-1].label.controls[0].value == '選択'
                     assert len(normal.stack_table.rows) == 3
                     session.get_page_patch()
+                assert left_widths[1920] - left_widths[1200] == 720
                 normal.tabs.selected_index = 1
                 normal.on_tab_change()
                 assert normal.items == selected and not normal.image.visible

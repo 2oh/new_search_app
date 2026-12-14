@@ -48,16 +48,18 @@ async def exercise(scope, destination):
     mode_form = scope['mode_form']
     search_row = mode_form.controls[1]
     assert search_row.controls[0] is composite.search_controls
-    assert mode_form.width == normal.root_display.width
+    assert mode_form.width > normal.root_display.width
     filters = composite.filters
     assert len(mode_form.controls[0].controls) == 1
     assert composite.search_pdf_names.label == 'PDFファイル名からも検索' and not composite.search_pdf_names.value
     search_section = scope['fixed_controls'].content.controls[1]
     criteria_row = scope['criteria_row']
     assert search_section.controls[1] is criteria_row
-    actions, filter_controls, _, progress = criteria_row.controls
+    actions, filter_controls = criteria_row.controls
     assert actions.width == scope['mode_dropdown'].width
-    assert actions.controls == [composite.clear_button, composite.search_button]
+    progress, buttons = actions.controls
+    assert buttons.controls == [composite.clear_button, composite.search_button]
+    assert progress.width == sum(button.width for button in buttons.controls) + buttons.spacing
     assert filter_controls is filters and filters.padding.left == 0
     assert all(button.height == composite.search_button.height for button in composite.filter_actions.controls)
     assert progress.content is composite.progress
@@ -75,7 +77,7 @@ async def exercise(scope, destination):
         for row in filters.content.controls:
             assert left_edge + sum(control.width for control in row.controls) + 3 * row.spacing <= filters.width
         assert width <= filters.width < 1200
-    composite.resize_filter_row(normal.root_display.width - left_edge)
+    composite.resize_filter_row(mode_form.width - left_edge)
     assert composite.query.input_filter is None and composite.exclude.input_filter is None
     for field in (composite.ids, composite.start, composite.end):
         assert field.input_filter is None and field.on_change is None and field.on_selection_change is None
