@@ -927,7 +927,7 @@ async def serialized_row_lifecycle(destination):
     import msgpack
     from flet.controls.base_control import BaseControl
     from flet.controls.context import _context_page
-    from flet.messaging.protocol import configure_encode_object_for_msgpack
+    from flet.messaging.protocol import MessageAction, configure_encode_object_for_msgpack
     from frozen_selftest import MemoryConnection, Session
     from composite_mode import CompositeMode
     from normal_mode import NormalMode
@@ -935,9 +935,17 @@ async def serialized_row_lifecycle(destination):
     def pack(value):
         return msgpack.packb(value, default=encode)
     class WireConnection(MemoryConnection):
+        def __init__(self):
+            super().__init__()
+            self.patch_targets = []
+
         def send_message(self, message):
             pack(message)
-    session = Session(WireConnection())
+            if message.action == MessageAction.PATCH_CONTROL:
+                self.patch_targets.append(message.body.id)
+
+    connection = WireConnection()
+    session = Session(connection)
     token = _context_page.set(session.page)
     normal = SimpleNamespace(index_database=destination/'unused.sqlite', busy=lambda: False, header=NormalMode.header,
                              make_preview=lambda path: path, open_pdf=AsyncMock())
@@ -956,15 +964,17 @@ async def serialized_row_lifecycle(destination):
         session.page.add(mode.view)
         pack(session.get_page_patch())
         mode.set_active_row('0')
-        cached = mode.row_cache['0']['row']
+        cached = mode.row_cache['0']
         mode.expand_row('0')
-        assert mode.row_cache['0']['row'] is not cached
-        assert mode.row_cache['0']['row'].bgcolor == ft.Colors.SECONDARY_CONTAINER
+        assert mode.row_cache['0'] is cached
+        assert cached['row'].bgcolor == ft.Colors.SECONDARY_CONTAINER
         mode.set_active_row(None)
-        assert mode.row_cache['0']['row'].bgcolor is None
+        assert cached['row'].bgcolor is None
         for index in range(20):
-            # Expansion and stock badges rebuild rows but retain their logical keys.
+            # A stock change can still rebuild rows and must leave them mutable.
             mode.items = [dict(mode.results[0])] if index % 2 else []
+            mode.render()
+            session.page.update()
             mode.expand_row('0')
             session.patch_control(mode.list)
             assert all(not hasattr(c['assy'], '_frozen') for c in mode.row_cache.values())
@@ -1021,6 +1031,7 @@ async def serialized_row_lifecycle(destination):
                 assert [cell.width for cell in row['core'].controls] == [cell.width for cell in headings]
         pack(session.get_page_patch())
 
+        mode.expanded_keys.clear()
         mode.results = [
             dict(base, key=str(i), pdfs=[str(destination / f'{i}-{n}.pdf') for n in range(3)], pdf_status='3件')
             for i in range(3)
@@ -1029,6 +1040,43 @@ async def serialized_row_lifecycle(destination):
         mode.selection = {'0'}
         for show_list in (mode.show_results, mode.show_stock):
             show_list()
+            initial_rows = mode.list.controls
+            cached = mode.row_cache['0']
+            other = mode.row_cache['1']['assy'].content
+            collapsed_height = cached['row'].height
+            mode.scroll_offset = 35
+            mode.selection = {'0'}
+            if mode.stock_view:
+                mode.items[0]['selected'] = True
+            mode.sync_selection()
+            session.page.update()
+            for source in ('assy', 'pdf'):
+                connection.patch_targets.clear()
+                button = cached['assy'].content.controls[-1] if source == 'assy' else cached['pdf'].controls[-1]
+                await session.dispatch_event(button._i, 'click', None)
+                assert connection.patch_targets == [cached['row']._i]
+                assert mode.list.controls is initial_rows and mode.row_cache['0'] is cached
+                assert mode.row_cache['1']['assy'].content is other
+                assert mode.scroll_offset == 35
+                assert cached['check'].value and '0' in mode.expanded_keys
+                assert len(cached['pdf'].controls) == 4
+                assert cached['pdf'].controls[-1].content == cached['assy'].content.controls[-1].content == '折りたたむ'
+                assert cached['row'].height > collapsed_height
+                with patch.object(mode, 'open_occurrence', new_callable=AsyncMock) as opened:
+                    assy_link = cached['assy'].content.controls[3].content.controls[1].controls[0].controls[0]
+                    await session.dispatch_event(assy_link._i, 'click', None)
+                    opened.assert_awaited_once_with(base['occurrences'][3])
+                collapse = cached['pdf'].controls[-1] if source == 'assy' else cached['assy'].content.controls[-1]
+                await session.dispatch_event(collapse._i, 'click', None)
+                assert len(cached['pdf'].controls) == 3 and '0' not in mode.expanded_keys
+                assert cached['row'].height == collapsed_height and cached['check'].value
+            mode.expand_row('0')
+            session.page.width = 1200 if mode.stock_view else 1920
+            mode.resize_rows()
+            session.page.update()
+            assert cached['assy'].content.controls[-1].content == '折りたたむ'
+            assert cached['row'].height == max(cached['base_height'], cached['assy_height'])
+            mode.expand_row('0')
             before = deepcopy(mode.items) if mode.stock_view else set(mode.selection)
             target = mode.row_cache['1']
             row = target['row']
@@ -1064,6 +1112,11 @@ async def serialized_row_lifecycle(destination):
 
             await mode.toggle_preview()
             assert mode.active_key is None and row.on_click is None and not mode.preview_panel.visible
+        mode.show_results()
+        mode.expand_row('0')
+        mode.replace_results(deepcopy(mode.results))
+        assert not mode.expanded_keys and not mode.selection and mode.scroll_offset == 0
+        assert len(mode.row_cache['0']['pdf'].controls) == 3
     finally:
         session.close()
         _context_page.reset(token)

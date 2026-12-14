@@ -123,9 +123,10 @@ class CompositeRows:
             key = group['key']
             # Selection-only changes retain the actual row controls and scroll state.
             snapshot = {k:v for k,v in group.items() if k != 'selected'}
-            signature = (snapshot, self.stock_view, key in stacked, key in self.expanded_keys, self.page.theme_mode)
+            signature = (snapshot, self.stock_view, key in stacked, self.page.theme_mode)
             cached = self.row_cache.get(key)
-            if cached is None or cached['signature'] != signature:
+            if (cached is None or cached['signature'] != signature
+                    or cached['expanded'] != (key in self.expanded_keys)):
                 cached = self.make_row(group, key in stacked, number)
                 cached['signature'] = signature
             elif cached['number'].value != str(number):
@@ -165,8 +166,30 @@ class CompositeRows:
         def text(value, lines=2):
             return ft.Text(value, size=14, max_lines=lines, overflow=ft.TextOverflow.ELLIPSIS, tooltip=value)
         identity = ft.Container(text(group['identifier'] or '番号なし'), padding=ft.Padding.symmetric(vertical=6))
-        pdfs = group['pdfs']
         expanded = key in self.expanded_keys
+        pdf_controls, base_height = self.pdf_cell(group, expanded)
+        pdf = ft.Column(pdf_controls, spacing=0)
+        assy, assy_height = self.assy_cell(group, expanded)
+        number_label = text(str(number), lines=1)
+        core = self.core_columns([ft.Container(number_label, padding=ft.Padding.symmetric(vertical=6)),
+            identity, ft.Container(text(' '.join(group['name'].splitlines())), padding=ft.Padding.symmetric(vertical=6)),
+            ft.Container(text(space_after_thickness(group['material']) or '未記載'), padding=ft.Padding.symmetric(vertical=6)),
+            ft.Container(pdf, padding=ft.Padding.only(top=6)),
+            ft.Column(actions, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER)])
+        padded_core = ft.Container(core, expand=True, padding=ft.Padding.only(top=6))
+        row = ft.Container(ft.Row([padded_core, assy], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
+            # Rebuilt keyed controls are reconciled as frozen by Flet 1.0.1.
+            # Rows use object identity; scrolling already uses pixel offsets.
+            padding=ft.Padding(left=6, top=0, right=6, bottom=6),
+            on_click=activate if self.preview_panel.visible else None,
+            bgcolor=ft.Colors.SECONDARY_CONTAINER if key == self.active_key else None,
+            border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)))
+        return dict(row=row, core=core, number=number_label, check=checkbox, assy=assy, activate=activate,
+            group=group, expanded=expanded, pdf=pdf, base_height=base_height, assy_height=assy_height+7)
+
+    def pdf_cell(self, group, expanded):
+        pdfs = group['pdfs']
+        key = group['key']
         pdf_controls = []
         for path in (pdfs if expanded else pdfs[:2]):
             async def folder(e, path=path):
@@ -182,28 +205,15 @@ class CompositeRows:
                     on_click=launch, tooltip=path, ink=True),
             ], spacing=0, height=40))
         if not pdfs:
-            pdf_controls.append(text(group['pdf_status']))
+            status = group['pdf_status']
+            pdf_controls.append(ft.Text(status, size=14, max_lines=2,
+                                        overflow=ft.TextOverflow.ELLIPSIS, tooltip=status))
         if len(pdfs)>2:
             pdf_controls.append(ft.TextButton('折りたたむ' if expanded else f'他{len(pdfs)-2}件を表示',
                 on_click=lambda e:self.expand_row(key), height=28))
-        assy, assy_height = self.assy_cell(group, expanded)
-        pdf_height = max(40, min(2,len(pdfs))*40 if not expanded else len(pdfs)*40) + (28 if len(pdfs)>2 else 0)
-        number_label = text(str(number), lines=1)
-        core = self.core_columns([ft.Container(number_label, padding=ft.Padding.symmetric(vertical=6)),
-            identity, ft.Container(text(' '.join(group['name'].splitlines())), padding=ft.Padding.symmetric(vertical=6)),
-            ft.Container(text(space_after_thickness(group['material']) or '未記載'), padding=ft.Padding.symmetric(vertical=6)),
-            ft.Container(ft.Column(pdf_controls, spacing=0), padding=ft.Padding.only(top=6)),
-            ft.Column(actions, spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER)])
-        padded_core = ft.Container(core, expand=True, padding=ft.Padding.only(top=6))
-        row = ft.Container(ft.Row([padded_core, assy], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
-            # Rebuilt keyed controls are reconciled as frozen by Flet 1.0.1.
-            # Rows use object identity; scrolling already uses pixel offsets.
-            padding=ft.Padding(left=6, top=0, right=6, bottom=6),
-            on_click=activate if self.preview_panel.visible else None,
-            bgcolor=ft.Colors.SECONDARY_CONTAINER if key == self.active_key else None,
-            border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT)))
-        return dict(row=row, core=core, number=number_label, check=checkbox, assy=assy, activate=activate,
-            base_height=max(72,pdf_height+18), assy_height=assy_height+7)
+        shown = len(pdfs) if expanded else min(2, len(pdfs))
+        pdf_height = max(40, shown * 40) + (28 if len(pdfs) > 2 else 0)
+        return pdf_controls, max(72, pdf_height + 18)
 
     def assy_cell(self, group, expanded):
         sheets = OrderedDict()
@@ -273,9 +283,25 @@ class CompositeRows:
     def expand_row(self, key):
         if self.normal.busy():
             return
-        self.expanded_keys.remove(key) if key in self.expanded_keys else self.expanded_keys.add(key)
-        self.render()
-        self.page.update()
+        cached = self.row_cache.get(key)
+        if cached is None:
+            return
+        expanded = key not in self.expanded_keys
+        group = cached['group']
+        assy, assy_height = self.assy_cell(group, expanded)
+        # PDF candidates and ASSY share the expansion state for the row.
+        if len(group['pdfs']) > 2:
+            pdf_controls, cached['base_height'] = self.pdf_cell(group, expanded)
+            cached['pdf'].controls = pdf_controls
+        if expanded:
+            self.expanded_keys.add(key)
+        else:
+            self.expanded_keys.remove(key)
+        cached['expanded'] = expanded
+        cached['assy'].content = assy.content
+        cached['assy_height'] = assy_height + 7
+        cached['row'].height = max(cached['base_height'], cached['assy_height'])
+        cached['row'].update()
         self.page.run_task(self.focus_navigation)
 
     async def focus_navigation(self):

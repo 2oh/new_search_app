@@ -9480,6 +9480,86 @@ Excel未起動から使用ASSYで元ブックを開き、次に普段どおり�
 
 
 
+【v1.4.44 使用ASSYの開閉速度改善】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.44
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+1. 「構成部品表（全体）と仕様」で条件をクリアし、検索文字列に「U7000」と入力して検索する。
+   部品検索結果で、使用ASSYの「すべて表示」がある行にチェックを入れる。
+2. 同じ行で「使用ASSYをすべて表示」と「折りたたむ」を数回繰り返す。
+   車番のラベルが欠けたり、次の行に重なったりせず、チェックが残ることを確認する。
+   1行を開いたまま別の行も開閉し、最初の行が勝手に閉じないことを確認する。
+3. U700007など複数のPDFがある部品で、プレビューを表示して候補を切り替え、閉じる。
+   一覧をスクロールし、ウィンドウ幅を変えてから再び開閉する。
+   一覧の先頭に飛んだり、別の行の内容が変わったりしないことを確認する。
+4. 分離サンプルの部品ストックに追加し、ストック側でも使用ASSYの開閉を確認する。
+   検索結果に戻り、条件を変えて再検索し、新しい結果も開閉できることを確認する。
+5. 現地では前回の約85部品の検索で、300件超の行を開いたまま別の行を何度か開閉する。
+   初回と2回目以降の待ち時間に大きな差がないか確認する。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログや、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "fix: limit ASSY expansion updates to the affected row"
+git push -u origin codex/ui-v1.4.44
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.44
+git push origin main
+git tag --list v1.4.44
+git ls-remote --tags origin refs/tags/v1.4.44
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.44 -m "Release v1.4.44"
+git push origin v1.4.44
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1444-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.44).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.44を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.44).exe
+・RELEASE_NOTES.txt
+【現地での継続確認（v1.4.42）】
+Excel未起動から使用ASSYで元ブックを開き、次に普段どおりテスト用の貼り付け先を開く。
+数式付きの行をコピーし、貼り付け先で「コピーしたセルの挿入」を選び、数式と既存行の繰り下げを確認する。
+
+
+
+
+
 
 
 
