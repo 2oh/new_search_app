@@ -36,6 +36,21 @@ def drawing_numbers(value):
     return DRAWING_NUMBER.findall(value.translate(FULLWIDTH_ALNUM))
 
 
+def search_aliases(row, pg, number, source_material, compact, material):
+    # Keep the searchable aliases in the same order as the fields shown in match details.
+    label = 'PG名' if pg == row['pg'] else 'PG名（引き継ぎ・空白整理後）'
+    yield label, pg
+    if row['resolved_pg'] != pg:
+        yield 'PG名（整形後）', row['resolved_pg']
+    if number and number != row['number']:
+        yield '品番（整形後）', number
+    for alias in dict.fromkeys((compact, material)):
+        if alias and alias != source_material:
+            yield '材料（整形後）', alias
+    if row['assy'] != row['sheet']:
+        yield '表示ASSY', row['assy']
+
+
 def prepare_pdf_search(paths, *, contains='', excludes='', progress=None):
     """Collect PDF candidates and index query matches by drawing number."""
     includes, excludes = parse_search_query(contains), parse_search_query(excludes)
@@ -174,6 +189,53 @@ def date_bound(value, end=False):
         raise ValueError('元Excel更新日は YYYY-MM-DD で入力してください') from exc
 
 
+class PartSearchEvidence:
+    """Capture source rows and PDF-number links for a single part search."""
+
+    def __init__(self, root, contains, excludes, pdf_names):
+        self.root = Path(root)
+        self.contains, self.excludes, self.pdf_names = contains, excludes, pdf_names
+        self.pdf_available = False
+        self.rows = defaultdict(list)
+        self.pdfs_by_number = {}
+
+    def add(self, row, numbers, pdfs_by_number):
+        numbers = tuple(dict.fromkeys(numbers))
+        self.rows[row['key']].append((row, numbers))
+        for number in numbers:
+            self.pdfs_by_number.setdefault(number, pdfs_by_number[number])
+
+    def detail(self, key, index):
+        row, numbers = self.rows[key][index]
+        terms = list(dict.fromkeys(parse_search_query(self.contains)))
+        path = str(self.root / row['path'])
+        source_material = row['source_material']
+        fields = [('元Excelのパス', path), ('元シート名', row['sheet']), ('品番', row['number']),
+                  ('PG名', row['pg']), ('元品名', row['source_name']), ('材料', source_material)]
+        aliases = list(search_aliases(row, row['source_pg'], normalize_identifier(row['number']),
+                                     source_material, compact_material(source_material), row['material']))
+        indexed = row['search_text'].split('\0')
+        base_count = len(indexed) - len(aliases)
+        if base_count != len(fields):
+            fields = [('構成部品表の検索用索引', value) for value in indexed[:base_count]]
+        fields += aliases
+        matches = []
+        bom_match = SearchTerms(terms).matches_all(row['search_text'])
+        if bom_match:
+            for term in terms:
+                term_match = SearchTerms((term,))
+                for (label, value), text in zip(fields, indexed):
+                    if term_match.matches_all(text):
+                        if fold_search_kana(normalized(value)) != text:
+                            value = text
+                        match = (term, label, value)
+                        if match not in matches:
+                            matches.append(match)
+        return dict(path=path, vehicle=row['product_id'], sheet=row['sheet'], row=row['row_number'],
+                    assy=row['assy'], name=row['source_name'], bom_match=bom_match, matches=matches,
+                    pdfs=[(number, self.pdfs_by_number[number]) for number in numbers])
+
+
 class Catalog:
     def __init__(self, database, rules=DEFAULT_RULES):
         self.info = metadata(database)
@@ -201,26 +263,19 @@ class Catalog:
             compact = compact_material(source_material)
             material = display_material(compact)
             row['identifier'], row['keyword'], row['material'] = identifier, pdf_keyword(identifier), material
+            row['source_pg'], row['source_material'] = pg, source_material
+            row['source_name'] = str(row['name'] or '')
+            row['assy'] = self.assy_aliases.get(row['sheet'], row['sheet'])
             # Arrow PG is the same source row's inherited identifier, so searching
             # its actual number must find this row too (before grouping).
-            row['search_text'] += '\0' + normalized(pg)
-            if resolved_pg != pg:
-                row['search_text'] += '\0' + normalized(resolved_pg)
-            if number and number != row['number']:
-                row['search_text'] += '\0' + normalized(number)
-            aliases = dict.fromkeys((compact, material))
-            for alias in aliases:
-                if alias and alias != source_material:
-                    row['search_text'] += '\0' + normalized(alias)
-            row['assy'] = self.assy_aliases.get(row['sheet'], row['sheet'])
-            if row['assy'] != row['sheet']:
-                row['search_text'] += '\0' + normalized(row['assy'])
+            aliases = search_aliases(row, pg, number, source_material, compact, material)
+            row['search_text'] += ''.join('\0' + normalized(value) for _, value in aliases)
             row['search_text'] = fold_search_kana(row['search_text'])
             match = VEHICLE_PREFIX.match(row['filename'])
             row['product_id'] = match[1] if match else ''
             row['key'] = part_key(identifier, material, row['path'], row['sheet'], row['row_number'])
             row['eligible'] = eligible(number, row['pg'], pg, row['quantity'], row['color'], rules)
-            row['name'] = fullwidth_part_name(str(row['name'] or ''))
+            row['name'] = fullwidth_part_name(row['source_name'])
             name = row['name'].strip()
             if name and row['eligible']:
                 # An unidentified workbook is one source, never guessed into a product ID.
@@ -267,7 +322,7 @@ class Catalog:
             if numbers or included_terms.matches_all(text):
                 yield row, numbers
 
-    def search(self, *, progress=None, max_results=None, pdfs_by_number=None, **conditions):
+    def search(self, *, progress=None, max_results=None, pdfs_by_number=None, evidence=None, **conditions):
         groups = {}
         group_numbers = defaultdict(dict)
         seen_occurrences = set()
@@ -285,6 +340,8 @@ class Catalog:
             if identity not in seen_occurrences:
                 seen_occurrences.add(identity)
                 groups[key]['occurrences'].append(occurrence)
+            if evidence is not None:
+                evidence.add(row, numbers, pdfs_by_number)
             for number in numbers:
                 group_numbers[key][number] = None
         for key, numbers in group_numbers.items():

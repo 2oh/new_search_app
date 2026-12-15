@@ -68,7 +68,8 @@ class CompositeTests(unittest.TestCase):
         self.assertNotIn('12345678', numbers)
         self.assertNotIn('2345678', numbers)
         conditions = dict(query, pdfs_by_number=numbers)
-        groups = catalog.attach_pdfs(model.search(**conditions), candidates)
+        evidence = catalog.PartSearchEvidence(model.info['root'], query['contains'], query['excludes'], True)
+        groups = catalog.attach_pdfs(model.search(**conditions, evidence=evidence), candidates)
         by_number = {g['identifier']: g for g in groups}
         self.assertEqual(set(by_number), {'H8246103-A', 'G0000100-3', 'U87654321', 'H01234567', 'T6006226'})
         self.assertEqual(by_number['H8246103-A']['pdfs'], list(map(str, (both, legacy, seed))))
@@ -76,6 +77,14 @@ class CompositeTests(unittest.TestCase):
         self.assertEqual(by_number['U87654321']['pdfs'], [str(seed)])
         self.assertEqual(by_number['T6006226']['pdf_status'], '未検出')
         self.assertEqual(by_number['T6006226']['pdfs'], [])
+        combined = evidence.detail(by_number['H8246103-A']['key'], 0)
+        self.assertTrue(combined['bom_match'])
+        self.assertEqual(combined['pdfs'], [('8246103', [str(seed), str(both)])])
+        self.assertNotIn(str(legacy), combined['pdfs'][0][1])
+        inherited = evidence.detail(by_number['U87654321']['key'], 0)
+        self.assertFalse(inherited['bom_match'])
+        self.assertEqual(inherited['pdfs'], [('87654321', [str(seed)])])
+        self.assertTrue(evidence.detail(by_number['T6006226']['key'], 0)['bom_match'])
         self.assertEqual({r['product_id']: r['hits'] for r in model.search_sheets(**conditions)},
                          {'0001': 3, '1002': 1, '1003': 1})
 
@@ -106,6 +115,7 @@ class CompositeTests(unittest.TestCase):
         filtered = self.catalog.search(ids='1002', contains='取付金具')
         self.assertEqual(filtered[0]['name'], 'ブラケット')
         self.assertEqual({o['product_id'] for o in filtered[0]['occurrences']}, {'1002'})
+
         self.assertEqual(self.catalog.search(contains='取付金具 ブラケット'), [])
         self.assertEqual(len([g for g in all_groups if not g['identifier']]), 0)
         self.assertEqual(len(self.catalog.search(ids='0001', contains='A5052')), 1)
@@ -118,6 +128,17 @@ class CompositeTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.catalog.search(ids='1')
         with self.assertRaises(ValueError): self.catalog.search(start='2026-12-01',end='2026-11-01')
         self.assertTrue(any(o['product_id'] == '' for g in all_groups for o in g['occurrences']))
+
+    def test_match_fields_use_the_same_boundary_kana_and_exclude_checks(self):
+        contains, excludes = 'ぶらけっと ＳＳ４００＄', '取付金具'
+        evidence = catalog.PartSearchEvidence(self.catalog.info['root'], contains, excludes, False)
+        group, = self.catalog.search(contains=contains, excludes=excludes, evidence=evidence)
+        self.assertEqual((group['identifier'], group['material']), ('U123', 'SS400'))
+        details = [evidence.detail(group['key'], index) for index in range(len(evidence.rows[group['key']]))]
+        self.assertEqual({detail['vehicle'] for detail in details}, {'0001', '1003'})
+        for detail in details:
+            self.assertEqual(detail['matches'], [('ブラケット', '元品名', 'ブラケット'), ('ss400$', '材料', 'SS400')])
+            self.assertEqual(detail['pdfs'], [])
 
     def test_right_boundary_for_composite_bom_and_pdf_filename_terms(self):
         rows = [(1, 'H8246103', 'AB30'), (2, 'H8765432', 'Ｂ３０１'),

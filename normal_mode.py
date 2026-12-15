@@ -17,7 +17,7 @@ from preview_layout import BUTTON_GAP, HINT_HEIGHT, RESULT_ROW_HEIGHT, TOOLBAR_H
 from pdf_folder_filter import FolderFilter
 
 
-PDF_RESULT_LIMIT = 200
+PDF_RESULT_LIMIT = 500
 
 
 class NormalMode(NormalPreview):

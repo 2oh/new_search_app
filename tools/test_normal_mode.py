@@ -7,10 +7,87 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+from time import perf_counter
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from test_ui_state import load
+
+
+async def check_result_limit(normal, page, session, pdf_catalog, pdfs):
+    batch = pdfs / 'batch'
+    batch.mkdir()
+    drawing = (pdfs / 'F123 AL.pdf').read_bytes()
+    for index in range(500):
+        (batch / f'LIMIT46-{index:03}.pdf').write_bytes(drawing)
+    (pdfs / 'LIMIT46-extra.pdf').write_bytes(drawing)
+    pdf_catalog.ingest(pdfs, normal.index_database)
+    elapsed = {}
+
+    async def search(label):
+        started = perf_counter()
+        await normal.search()
+        session.get_page_patch()
+        elapsed[label] = perf_counter() - started
+
+    normal.query.value = 'LIMIT46-'
+    await search('501件の検索')
+    assert normal.filtered_count == normal.match_count == 501
+    assert not normal.results and not normal.result_table.rows and not normal.preview_panel.visible
+    assert normal.message.value == '検索結果が500件を超えました（対象501件）。条件を絞ってください'
+    await normal.choose_folders()
+    folders = normal.folder_filter
+    assert folders.is_open and folders.count_label.value == '対象 501件'
+    row = next(row for row in folders.listing.controls if row.controls[3].value == 'batch')
+    checkbox = row.controls[2]
+    checkbox.value = True
+    checkbox.on_change(SimpleNamespace(control=checkbox))
+    assert folders.count_label.value == '対象 500件'
+    folders.apply_button.on_click(None)
+    assert normal.folder_selection == {('batch',)} and not folders.is_open and not normal.results
+    await search('500件の検索とプレビュー')
+    assert normal.filtered_count == len(normal.results) == len(normal.result_table.rows) == 500
+    assert normal.preview_panel.visible and len(normal.preview_rows) == 500
+    assert normal.preview_index == 0 and normal.preview_focused
+    assert normal.preview_paths[0] == normal.results[0]['path']
+    started = perf_counter()
+    await page.on_keyboard_event(SimpleNamespace(key='Arrow Down'))
+    await page.on_keyboard_event(SimpleNamespace(key='Enter'))
+    assert normal.preview_index == 1 and len(normal.selection) == 1
+    for _ in range(100):
+        if normal.image.visible and normal.preview_label.value == Path(normal.preview_paths[1]).name:
+            break
+        await asyncio.sleep(0.02)
+    assert normal.image.visible and normal.preview_label.value == Path(normal.preview_paths[1]).name
+    elapsed['下キー・Enterと描画'] = perf_counter() - started
+    await page.on_keyboard_event(SimpleNamespace(key='Escape'))
+    assert not normal.preview_panel.visible and normal.tab_content.visible
+
+    def click(label, control, expected):
+        started = perf_counter()
+        control.on_click(None)
+        session.get_page_patch()
+        elapsed[label] = perf_counter() - started
+        assert len(normal.selection) == expected
+        assert sum(checkbox.value for checkbox in normal.selection_boxes[False].values()) == expected
+
+    select_all, deselect_all, invert, add = normal.result_actions.controls
+    click('全選択', select_all, 500)
+    click('全解除', deselect_all, 0)
+    click('選択を反転', invert, 500)
+    started = perf_counter()
+    await add.on_click(None)
+    session.get_page_patch()
+    elapsed['500件をストック追加'] = perf_counter() - started
+    assert len(normal.items) == 500 and normal.store.load() == normal.items
+    assert all(checkbox.disabled for checkbox in normal.selection_boxes[False].values())
+    normal.clear_conditions()
+    normal.query.value = 'LIMIT46-extra'
+    await search('1件の再検索')
+    assert normal.filtered_count == len(normal.results) == 1 and len(normal.items) == 500
+    assert normal.preview_panel.visible and normal.preview_index == 0 and not normal.selection
+    print('PASS: PDF filename 500/501, folder filter, 500 rows, automatic preview, keyboard, selection, stock, re-search')
+    print('PDF filename headless timings: ' + ', '.join(f'{label} {duration:.3f}s' for label, duration in elapsed.items()))
 
 
 async def run(root):
@@ -720,6 +797,7 @@ async def run(root):
                     await show_dialog.call_args.args[0].actions[-1].on_click(None)
                 assert not normal.items and not normal.store.load()
                 assert all(path.exists() for path in paths)
+                await check_result_limit(normal, page, session, pdf_catalog, pdfs)
                 print('PASS: query, stack persistence, confirmed stock removal, ordered output, errors, mode switching, resize, preview, locks')
             finally:
                 sys.setprofile(old_profile)

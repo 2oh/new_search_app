@@ -12,6 +12,7 @@ import composite_catalog as catalog
 import composite_stock as stock
 from composite_desktop import create_sheet_shortcut
 from composite_export import export_parts
+from composite_matches import match_dialog
 import pdf_catalog
 import specification_catalog
 from specification_filters import SpecificationFilters, choose_values
@@ -51,6 +52,7 @@ class CompositeMode(CompositeRows):
                                        self.database.with_name('specification_catalog.sqlite'))
         self.stock_path = Path(stock_path)
         self.results, self.selection, self.items = [], set(), []
+        self.search_evidence = self.search_match_dialog = None
         self.catalog = None
         try:
             self.assy_aliases = catalog.load_assy_aliases(self.database)
@@ -175,6 +177,7 @@ class CompositeMode(CompositeRows):
             if changed:
                 self.catalog = None
                 self.results, self.selection = [], set()
+                self.search_evidence = None
                 self.sheet_stock.replace_results([])
                 self.clear_preview()
                 try:
@@ -191,6 +194,7 @@ class CompositeMode(CompositeRows):
 
     def pdf_updated(self):
         self.results, self.selection = [], set()
+        self.search_evidence = None
         self.clear_preview()
         self.render()
 
@@ -211,6 +215,8 @@ class CompositeMode(CompositeRows):
 
     def activate(self, active):
         self.activation_generation += 1
+        if not active:
+            self.close_search_match_dialog()
         if not active and (self.preview_panel.visible or self.preview_opening.button is not None):
             self.close_preview()
             self.resize_rows()
@@ -419,6 +425,11 @@ class CompositeMode(CompositeRows):
                 search_rows = model.search_sheets if sheet_search else model.search
                 limit = SHEET_RESULT_LIMIT if sheet_search else PART_RESULT_LIMIT
                 search_options = dict(conditions, progress=report, max_results=limit)
+                evidence = None
+                if not sheet_search:
+                    evidence = catalog.PartSearchEvidence(model.info['root'], conditions['contains'],
+                                                         conditions['excludes'], search_pdf_names)
+                    search_options['evidence'] = evidence
                 # When PDF filename search is off, assemble BOM results before fetching attachments.
                 rows = None if search_pdf_names else search_rows(**search_options)
                 paths, pdfs_by_number = None, None
@@ -433,20 +444,22 @@ class CompositeMode(CompositeRows):
                         if search_pdf_names:
                             paths, pdfs_by_number = catalog.prepare_pdf_search(
                                 paths, contains=conditions['contains'], excludes=conditions['excludes'], progress=report)
+                            if evidence is not None:
+                                evidence.pdf_available = True
                 if rows is None:
                     rows = search_rows(**search_options, pdfs_by_number=pdfs_by_number)
                 if not sheet_search and paths is not None:
                     catalog.attach_pdfs(rows, paths, progress=report)
-                return rows, f' / {warning}' if warning else ''
+                return rows, f' / {warning}' if warning else '', evidence
 
-            rows, warning = await self.run_search_worker(run)
+            rows, warning, evidence = await self.run_search_worker(run)
             if sheet_search:
                 self.sheet_stock.replace_results(rows)
                 self.show_sheets(False)
                 self.message(f'検索結果：{len(rows)}シート{warning}')
                 return
             self.message('検索結果を表示しています…')
-            self.replace_results(rows)
+            self.replace_results(rows, evidence=evidence)
             list_replaced = True
             self.message(f'検索結果：{len(self.results)}部品{warning}')
         except SearchLimitExceeded as exc:
@@ -467,8 +480,9 @@ class CompositeMode(CompositeRows):
                 await self.list.scroll_to(offset=0)
                 await self.focus_navigation()
 
-    def replace_results(self, groups):
+    def replace_results(self, groups, *, evidence=None):
         self.results, self.selection = groups, set()
+        self.search_evidence = evidence
         self.set_active_row(None)
         self.expanded_keys.clear()
         self.stock_view = False
@@ -476,6 +490,35 @@ class CompositeMode(CompositeRows):
         self.scroll_offset = 0
         self.clear_preview()
         self.render()
+
+    def show_search_match_dialog(self, key):
+        evidence = self.search_evidence
+        if (self.active_tab != 0 or self.stock_view or not self.view.visible or self.normal.busy()
+                or self.search_match_dialog is not None or evidence is None or key not in evidence.rows):
+            return
+        cached = self.row_cache.get(key)
+        if cached is None:
+            return
+        self.key_repeat.stop()
+        def dismissed(event):
+            self.finish_search_match_dialog(dialog)
+
+        dialog = match_dialog(self.page, evidence, cached['group'], cached['number'].value,
+                              self.close_search_match_dialog, dismissed)
+        self.search_match_dialog = dialog
+        self.page.show_dialog(dialog)
+
+    def finish_search_match_dialog(self, dialog):
+        if self.search_match_dialog is not dialog:
+            return
+        self.search_match_dialog = None
+        self.page.run_task(self.focus_navigation)
+
+    def close_search_match_dialog(self, event=None):
+        dialog = self.search_match_dialog
+        if dialog is not None:
+            self.page.pop_dialog()
+            self.finish_search_match_dialog(dialog)
 
     async def run_search_worker(self, worker):
         import queue

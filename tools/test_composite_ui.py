@@ -318,12 +318,12 @@ async def exercise(scope, destination):
     (sample / '123 extra.pdf').touch()
     bulk = pdfs / 'タイプB'
     bulk.mkdir()
-    for index in range(198):
+    for index in range(498):
         (bulk / f'extra123-{index}.pdf').touch()
     pdf_catalog.ingest(pdfs, normal.index_database)
     await normal.search()
-    assert '200件を超えました' in normal.message.value
-    assert not normal.results and not normal.result_table.rows and normal.match_count == 201
+    assert '500件を超えました' in normal.message.value
+    assert not normal.results and not normal.result_table.rows and normal.match_count == 501
     filter_panel = normal.folder_filter
     assert not filter_panel.is_open
     previous_visibility = normal.view.visible
@@ -331,7 +331,7 @@ async def exercise(scope, destination):
     with patch.object(normal, 'focus_search_preview', new_callable=AsyncMock):
         await normal.choose_folders()
         count, listing = filter_panel.count_label, filter_panel.listing
-        assert filter_panel.is_open and not filter_panel.apply_button.disabled and '201件' in count.value
+        assert filter_panel.is_open and not filter_panel.apply_button.disabled and '501件' in count.value
         assert filter_panel.dialog.modal and filter_panel.listing.height > 200
         assert [row.controls[3].value for row in listing.controls] == ['（検索先直下）', 'タイプA', 'タイプB']
         listing.controls[1].controls[1].on_click(None)
@@ -354,7 +354,7 @@ async def exercise(scope, destination):
         filter_panel.apply()
         assert normal.results == results and normal.selection == checked
         await normal.search()
-        assert len(normal.results) == 200 and not normal.selection
+        assert len(normal.results) == 500 and not normal.selection
 
         normal.query.value = ''
         normal.exclude.value = 'second'
@@ -364,7 +364,7 @@ async def exercise(scope, destination):
         filter_panel.select((), True)
         assert filter_panel.count_label.value == '対象 1件'
         filter_panel.apply()
-        assert len(normal.results) == 200
+        assert len(normal.results) == 500
         with patch.object(normal.exclude, 'focus', new_callable=AsyncMock):
             await normal.exclude.on_submit(SimpleNamespace(control=normal.exclude))
         assert [Path(result['path']).name for result in normal.results] == [first_pdf]
@@ -482,12 +482,49 @@ async def exercise(scope, destination):
     assert all(label.height == 26 for line in lines for label in line.controls)
     composite.assy_columns = columns
     composite.ids.value = '1002'
+    composite.query.value = ''
+    await composite.search()
+    filtered = next(g for g in composite.results if g['identifier'] == 'U123')
+    number_cell = composite.row_cache[filtered['key']]['core'].controls[0].content.controls[0]
+    number_cell.on_click(None)
+    dialog = composite.search_match_dialog
+    listing = dialog.content.controls[1]
+    assert '検索文字列  空欄' in listing.controls[0].controls[1].value
+    assert '構成部品表の絞り込み条件に一致' in [line.value for line in listing.controls[1:]]
+    dialog.actions[0].on_click(None)
     composite.query.value = '取付金具'
     await composite.search()
+    filtered, = composite.results
+    assert (filtered['identifier'], filtered['name'], filtered['material']) == ('U123', 'ブラケット', 'SS400')
+    composite.query.value = '入力変更後'
+    await composite.show_candidates(filtered)
+    number_cell = composite.row_cache[filtered['key']]['core'].controls[0].content.controls[0]
+    assert number_cell.content.value == '1' and number_cell.tooltip == '検索一致情報'
+    number_cell.on_click(None)
+    dialog = composite.search_match_dialog
+    assert dialog.title.value == '検索一致情報' and dialog.modal
+    listing = dialog.content.controls[1]
+    assert '検索文字列  取付金具' in listing.controls[0].controls[1].value
+    assert listing.controls[1].value == '車番 1002 ／ 元シート ASSY2 ／ 2行'
+    assert any(line.value == '元品名  取付金具' for line in listing.controls[1:])
+    assert any(line.value == '「取付金具」  元品名  取付金具' for line in listing.controls[1:])
+    assert any('1002_製品.xlsx' in line.value for line in listing.controls[1:])
+    dialog.content.controls[0].controls[2].on_click(None)
+    assert listing.controls[1].value == '車番 1002 ／ 元シート ASSY2 ／ 3行'
+    await page.on_keyboard_event(SimpleNamespace(key='ArrowDown'))
+    assert composite.active_key == filtered['key'] and not composite.navigating_candidates
+    await page.on_keyboard_event(SimpleNamespace(key='Escape'))
+    assert composite.search_match_dialog is None and composite.preview_panel.visible
+    composite.close_preview()
+    composite.query.value = '取付金具'
     await composite.select_all()
     await composite.add_selected()
     assert len(composite.items) == 1
     assert {o['product_id'] for o in composite.items[0]['occurrences']} == {'0001','1002'}
+    composite.show_stock()
+    number_cell = composite.row_cache[filtered['key']]['core'].controls[0].content.controls[0]
+    assert number_cell.on_click is None
+    composite.show_results()
     original_parts = deepcopy(composite.items)
     original_results = deepcopy(composite.results)
     composite.tabs.selected_index = 2
@@ -865,7 +902,7 @@ async def exercise(scope, destination):
     composite.catalog = None
     composite.clear_conditions()
     composite.show_results()
-    composite.query.value = '作図照合サンプル'
+    composite.query.value = '作図照合'
     await composite.search()
     assert not composite.results
     composite.show_sheets(False)
@@ -877,9 +914,19 @@ async def exercise(scope, destination):
     composite.search_pdf_names.value = True
     await composite.search()
     group, = composite.results
-    assert group['identifier'] == 'U8246103-A'
+    assert (group['identifier'], group['name']) == ('U8246103-A', '位置決め板')
     assert [Path(path).name for path in group['pdfs']] == ['作図照合サンプル【８２４６１０３】.pdf']
     assert [(o['product_id'], o['sheet']) for o in group['occurrences']] == [('2001', '架台')]
+    number_cell = composite.row_cache[group['key']]['core'].controls[0].content.controls[0]
+    number_cell.on_click(None)
+    dialog = composite.search_match_dialog
+    listing = dialog.content.controls[1]
+    assert '検索文字列  作図照合' in listing.controls[0].controls[1].value
+    values = [line.value for line in listing.controls[1:]]
+    assert '元品名  位置決め板' in values
+    assert '構成部品表に一致' not in values
+    assert any('照合番号 8246103  作図照合サンプル【８２４６１０３】.pdf' in value for value in values)
+    dialog.actions[0].on_click(None)
     composite.show_sheets(False)
     await composite.search()
     result, = composite.sheet_stock.results
@@ -932,6 +979,7 @@ async def exercise(scope, destination):
     await serialized_row_lifecycle(destination)
     return ['composite grouping and filters', 'cold BOM pickers, apply, cancel and refreshed snapshot',
             'nested filter dialogs, clear scope and five-column ASSY',
+            'search evidence uses the executed query and original occurrence; drawing-number path uses the matched PDF',
             'optional PDF filename matches in part and sheet results', 'BOM-only ignores PDF exclusions for attachments',
             'missing PDF index keeps BOM matches', 'search mode survives switching views', 'reference order by mode',
             'part stock persistence', 'multiple PDF links',

@@ -9639,6 +9639,82 @@ Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
 
 
 
+【v1.4.46 検索一致情報とPDFファイル名500件対応】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git switch -c codex/ui-v1.4.46
+git status -sb
+
+切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+1. 「構成部品表（全体）と仕様」で条件クリア後、「PDFファイル名からも検索」をオフにする。
+   「取付金具」で検索し、部品検索結果の U123・SS400 の左端の項番をクリックする。
+   代表品名がブラケットでも、車番1002の元品名「取付金具」が一致したと分かることを確認する。
+2. 検索文字列を「別の文字」に書き換え、検索を押さずに同じ項番をもう一度クリックする。
+   前の検索「取付金具」の一致情報が残っていることを確認する。
+3. 条件クリア後、「PDFファイル名からも検索」をオンにして「作図照合」で検索する。
+   位置決め板の項番をクリックし、作図照合サンプル【８２４６１０３】.pdf と照合番号8246103を確認する。
+4. 現地では前回の「Ａ＄」を使い、想定外の部品の項番から何に一致したか確認する。
+5. PDFファイル名モードで、現地の201～500件のフォルダを選んで検索する。
+   一覧、プレビュー、上下移動、全選択・全解除、再検索を確認する。
+   501件以上の場合は絞り込みの案内が出ることを確認する。
+   通常の分離サンプルには500件分のPDFは含まれない。
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログや、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "feat: explain composite matches and allow 500 PDF results"
+git push -u origin codex/ui-v1.4.46
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.46
+git push origin main
+git tag --list v1.4.46
+git ls-remote --tags origin refs/tags/v1.4.46
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.46 -m "Release v1.4.46"
+git push origin v1.4.46
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1446-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.46).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.46を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.46).exe
+・RELEASE_NOTES.txt
+
+
+
+
 
 
 

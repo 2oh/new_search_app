@@ -55,6 +55,10 @@ class CompositeRows:
             on_blur=lambda e:setattr(self, 'navigation_focused', False))
         previous_keyboard_handler = self.page.on_keyboard_event
         async def route_key(event):
+            if self.search_match_dialog is not None:
+                if event.key == 'Escape':
+                    self.close_search_match_dialog()
+                return
             if event.key == 'Escape' and self.preview_opening.button is not None:
                 self.close_preview()
                 self.page.update()
@@ -171,7 +175,13 @@ class CompositeRows:
         pdf = ft.Column(pdf_controls, spacing=0)
         assy, assy_height = self.assy_cell(group, expanded)
         number_label = text(str(number), lines=1)
-        core = self.core_columns([ft.Container(number_label, padding=ft.Padding.symmetric(vertical=6)),
+        number_cell = ft.Container(number_label, padding=ft.Padding.symmetric(vertical=6))
+        if not self.stock_view:
+            number_label.color = ft.Colors.PRIMARY
+            number_label.tooltip = None
+            number_cell.tooltip = '検索一致情報'
+            number_cell.on_click = lambda event: self.show_search_match_dialog(key)
+        core = self.core_columns([ft.Row([number_cell]),
             identity, ft.Container(text(' '.join(group['name'].splitlines())), padding=ft.Padding.symmetric(vertical=6)),
             ft.Container(text(space_after_thickness(group['material']) or '未記載'), padding=ft.Padding.symmetric(vertical=6)),
             ft.Container(pdf, padding=ft.Padding.only(top=6)),
@@ -460,4 +470,4 @@ class CompositeRows:
 
     def can_navigate(self):
         return (self.view.visible and self.preview_panel.visible and not self.opening_candidate
-                and not self.normal.busy())
+                and self.search_match_dialog is None and not self.normal.busy())
