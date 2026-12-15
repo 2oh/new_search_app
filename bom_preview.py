@@ -139,7 +139,12 @@ class BomPreview:
 
     async def move_preview(self, event):
         delta = -1 if event.key.replace(' ', '') == 'ArrowUp' else 1
-        await self.select((self.index if self.index is not None else 0) + delta, scroll=True)
+        index = self.index if self.index is not None else (-1 if delta > 0 else len(self.paths))
+        end = len(self.paths) if delta > 0 else -1
+        for target in range(index + delta, end, delta):
+            if self.paths[target]:
+                await self.select(target, scroll=True)
+                return
 
     def can_navigate(self):
         return self.panel.visible and not self.busy() and not self.candidate_dialog_open

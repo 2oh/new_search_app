@@ -126,6 +126,8 @@ class SpecificationBatchTest(unittest.TestCase):
             self.assertEqual(set(options(database, 'maker')), {'ＵＤ', '三菱ふそう', '日野', 'いすゞ'})
             self.assertEqual(options(database, 'gvw'), ['９', '１２'])
             self.assertEqual(options(database, 'emissions'), ['2AB', 'ABC'])
+            self.assertEqual(set(options(database, 'maker', vehicles={'0001', '0007', '0013'})), {'ＵＤ', 'いすゞ'})
+            self.assertEqual(options(database, 'gvw', vehicles=set()), [])
             self.assertEqual(vehicle_details(database)['0001'], ('ＵＤ', 'Ａ型'))
             self.assertIn('登録詳細一覧!R6 / 車番 0004 / 荷台幅', captured.getvalue())
             self.assertIn('B10', captured.getvalue())
@@ -166,6 +168,8 @@ class SpecificationBatchTest(unittest.TestCase):
             self.assertEqual(options(db_path, 'emissions'), [])
             self.assertEqual(options(db_path, 'maker'), ['三菱ふそう'])
             self.assertEqual(options(db_path, 'deck_width'), ['2486'])
+            self.assertEqual(options(db_path, 'deck_width', vehicles={'0002'}), ['2486'])
+            self.assertEqual(options(db_path, 'maker', vehicles={'0004'}), [])
             self.assertEqual(matching_vehicles(db_path, {'maker': ['三菱ふそう'], 'deck_width': ['2486']}),
                              {'0001', '0002', '0003'})
             self.assertEqual(vehicle_details(db_path), {number: ('三菱ふそう', None)

@@ -107,7 +107,7 @@ class FolderFilter:
                 pending.extend(reversed(self.children.get(node, ())))
         self.listing.controls = rows or [ft.Text('該当するフォルダがありません', size=13)]
         count = self.matches.count(self.draft)
-        self.count_label.value = f'索引登録PDF {count:,}件'
+        self.count_label.value = f'対象 {count:,}件'
         self.page.update()
 
     def reset(self, event=None):

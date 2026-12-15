@@ -102,6 +102,41 @@ async def run(root):
                     await links[1].on_click(None)
                     assert launch.await_count == 2
                     scope['set_pdf_action_processing'](False)
+            preview = scope['bom_preview']
+            sample = current.copy()
+            sample.loc[:3, '出力可否'] = '可'
+            sample.loc[:3, '採用PDFパス'] = [str(target), '', '', str(target)]
+            sample.loc[1, '候補状態'] = '複数候補'
+            preview.prepare_rows(sample)
+            preview.list.controls = list(preview.rows)
+            with (patch.object(preview, 'on_visibility', None), patch.object(preview, 'loading', True),
+                  patch.object(preview, 'focus', new_callable=AsyncMock),
+                  patch.object(preview.list, 'scroll_to', new_callable=AsyncMock)):
+                preview.set_visible(True)
+                await preview.select(0)
+                await preview.move_preview(SimpleNamespace(key='ArrowDown'))
+                assert preview.index == 3
+                await preview.move_preview(SimpleNamespace(key='ArrowDown'))
+                assert preview.index == 3
+                await preview.move_preview(SimpleNamespace(key='ArrowUp'))
+                assert preview.index == 0
+                await preview.move_preview(SimpleNamespace(key='ArrowUp'))
+                assert preview.index == 0
+                await preview.select(1)
+                assert preview.index == 1 and not preview.paths[1]
+                with patch.object(preview, 'paths', [''] * len(preview.paths)):
+                    await preview.move_preview(SimpleNamespace(key='ArrowDown'))
+                    await preview.move_preview(SimpleNamespace(key='ArrowUp'))
+                assert preview.index == 1
+                await preview.move_preview(SimpleNamespace(key='ArrowDown'))
+                assert preview.index == 3
+                sample.at[1, '採用PDFパス'] = str(target)
+                await preview.refresh_candidate(sample, 1)
+                await preview.move_preview(SimpleNamespace(key='ArrowUp'))
+                assert preview.index == 0
+                await preview.move_preview(SimpleNamespace(key='ArrowDown'))
+                assert preview.index == 1
+                preview.close()
             with patch.object(app.ft.UrlLauncher, 'launch_url', new_callable=AsyncMock) as launch:
                 await scope['open_output_pdf'](str(target.with_name('missing.pdf')), False)
                 assert '見つかりません' in scope['message'].value

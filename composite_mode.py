@@ -716,8 +716,14 @@ class CompositeMode(CompositeRows):
         if generation != self.preview_generation or not self.preview_panel.visible or not self.view.visible:
             return
         if self.preview_group is None and self.groups():
-            group = self.first_visible_group()
-            await self.show_candidates(group)
+            groups = self.groups()
+            first = self.first_visible_index(groups)
+            after = next((group for group in groups[first:] if group['pdfs']), None)
+            target = after or next((group for group in reversed(groups[:first]) if group['pdfs']), groups[first])
+            if target is groups[first]:
+                await self.show_candidates(target)
+            else:
+                await self.activate_row(target['key'], scroll=True)
         elif self.candidate_index is not None and not self.image.visible:
             await self.preview(self.preview_group['pdfs'][self.candidate_index])
 

@@ -150,6 +150,13 @@ class CompositeTests(unittest.TestCase):
         self.assertEqual({row['product_id']: row['hits'] for row in sheets},
                          {'0001': 1, '1002': 1, '1003': 1})
 
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE parts SET name=?, search_text=? WHERE id=1',
+                       ('Ｃ　ＡＢ', catalog.normalized('Ｃ　ＡＢ')))
+        model = catalog.Catalog(self.database)
+        self.assertNotIn('H8246103', {group['identifier'] for group in model.search(contains='Ａ＄')})
+        self.assertIn('H8246103', {group['identifier'] for group in model.search(contains='Ａ')})
+
     def test_stock_pdf_links_and_atomic_export(self):
         paths = [self.root/'123 first.pdf', self.root/'123 second.pdf']
         groups = catalog.attach_pdfs(self.catalog.search(ids='0001', contains='SS400'), paths)

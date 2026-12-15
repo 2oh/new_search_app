@@ -71,7 +71,7 @@ class NormalMode(NormalPreview):
             self.items = []
             self.load_error = f'ストックを読み込めません。保存データを保護するため変更を停止しています：{exc}'
         self.results, self.selection, self.metadata = [], set(), {}
-        self.folder_choices, self.folder_selection = None, set()
+        self.folder_selection = set()
         self.match_count = self.filtered_count = 0
         self.applied_folders = set()
         self.files, self.index_folder = None, None
@@ -206,7 +206,7 @@ class NormalMode(NormalPreview):
                 self.activation_generation += 1
                 self.close_preview()
                 self.results, self.selection = [], set()
-                self.folder_choices, self.folder_selection = None, set()
+                self.folder_selection = set()
                 self.match_count = self.filtered_count = 0
                 self.applied_folders = set()
                 self.files = None
@@ -425,23 +425,20 @@ class NormalMode(NormalPreview):
             self.dismiss_folder_filter()
             return
         generation = self.activation_generation
-        if self.folder_choices is None:
-            previous_message = self.message.value
-            self.set_busy(True, 'フォルダ一覧を読み込んでいます…', keep_search_inputs=True)
-            try:
-                _, choices = await asyncio.to_thread(
-                    pdf_catalog.search_folders, self.index_database, (), allow_empty=True)
-            except Exception as exc:
-                self.report_error(f'フォルダを読み込めません：{exc}')
-                return
-            finally:
-                self.set_busy(False)
-            if generation != self.activation_generation or not self.view.visible:
-                return
-            self.folder_choices = choices
-            self.message.value = previous_message
-
-        self.folder_filter.open(self.folder_choices, self.folder_selection, on_apply=self.set_folder_selection)
+        revision = self.search_input_revision
+        previous_message = self.message.value
+        try:
+            choices = await self.scan_folders(self.search_terms())
+        except Exception as exc:
+            self.report_error(f'フォルダを読み込めません：{exc}')
+            return
+        if generation != self.activation_generation or not self.view.visible:
+            return
+        self.message.value = previous_message
+        if revision != self.search_input_revision:
+            self.page.update()
+            return
+        self.folder_filter.open(choices, self.folder_selection, on_apply=self.set_folder_selection)
 
     def set_folder_selection(self, selection):
         self.folder_selection = set(selection)

@@ -1,0 +1,3 @@
+/tools/fixtures/pdfs/TEST001.pdf -text
+/tools/fixtures/pdfs/nested/12345_A.pdf -text
+/tools/fixtures/pdfs/nested/12345_B.pdf -text

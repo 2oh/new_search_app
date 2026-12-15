@@ -3,6 +3,7 @@ import asyncio
 
 import flet as ft
 
+from composite_catalog import imported_vehicle_ids
 import specification_catalog as catalog
 
 
@@ -74,12 +75,16 @@ class SpecificationFilters:
             self.owner.message('仕様DBは未取得です。配信後に「最新データ取得」を実行してください。')
             return
         try:
-            choices = set(await asyncio.to_thread(catalog.options, self.database, field))
+            vehicles = await asyncio.to_thread(imported_vehicle_ids, self.owner.database)
+        except Exception as exc:
+            self.owner.message(f'構成部品表DBを読み込めません：{exc}')
+            return
+        try:
+            choices = await asyncio.to_thread(catalog.options, self.database, field, vehicles=vehicles)
         except Exception as exc:
             self.owner.message(f'仕様DBを読み込めません：{exc}')
             return
-        selected = self.selected.get(field, set())
-        choices = catalog.sort_options(field, choices | selected)
+        selected = self.selected.get(field, set()).intersection(choices)
 
         def apply(values):
             if values:

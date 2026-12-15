@@ -198,7 +198,8 @@ async def exercise(scope, destination):
     sheet.title = spec.SHEET
     for column, title in spec.HEADERS.items():
         sheet.cell(2, column, title)
-    for row, (vehicle, maker, width) in enumerate((('0001', '日野', 2300), ('1002', '扶桑', 2500)), 3):
+    for row, (vehicle, maker, width) in enumerate(
+            (('0001', '日野', 2300), ('1002', '扶桑', 2500), ('9999', 'いすゞ', 2600)), 3):
         for column, value in ((2, vehicle), (6, maker), (18, width)):
             sheet.cell(row, column, value)
     sheet['J3'] = 'ｽﾗｲﾄﾞ'
@@ -212,7 +213,8 @@ async def exercise(scope, destination):
     publish_spec(built, publication)
     with patch.object(composite, 'sync_index', new_callable=AsyncMock):
         assert await composite.sync_sources(publication) == ''
-    assert composite.vehicle_specs == {'0001': ('日野', 'スライド'), '1002': ('三菱ふそう', 'セルフ')}
+    assert composite.vehicle_specs == {'0001': ('日野', 'スライド'), '1002': ('三菱ふそう', 'セルフ'),
+                                      '9999': ('いすゞ', None)}
     original_occurrence = group['occurrences'][0]
     same_sheet = dict(original_occurrence, path=str(destination/'second.xlsx'), product_id='1002', folder='タイプB')
     missing = dict(original_occurrence, path=str(destination/'third.xlsx'), product_id='1003', folder='')
@@ -284,6 +286,7 @@ async def exercise(scope, destination):
         await composite.specification.choose('deck_width')
         dialog = show_dialog.call_args.args[0]
         column = dialog.content.controls[1].controls[0].controls[0]
+        assert [box.label for box in column.controls] == ['2300', '2500']
         checkbox = next(box for box in column.controls if box.label == '2500')
         checkbox.value = True
         checkbox.on_change(SimpleNamespace(control=checkbox))
@@ -335,7 +338,7 @@ async def exercise(scope, destination):
         child = listing.controls[2].controls[2]
         child.value = True
         child.on_change(SimpleNamespace(control=child))
-        assert count.value == '索引登録PDF 1件'
+        assert count.value == '対象 1件'
         filter_panel.apply()
         assert not filter_panel.is_open and not normal.results
         assert normal.folder_button.style is normal.folder_active_style
@@ -359,7 +362,7 @@ async def exercise(scope, destination):
         filter_panel.reset()
         assert not filter_panel.apply_button.disabled
         filter_panel.select((), True)
-        assert filter_panel.count_label.value == '索引登録PDF 2件'
+        assert filter_panel.count_label.value == '対象 1件'
         filter_panel.apply()
         assert len(normal.results) == 200
         with patch.object(normal.exclude, 'focus', new_callable=AsyncMock):
@@ -369,10 +372,18 @@ async def exercise(scope, destination):
         normal.set_folder_selection({('タイプA', '試作')})
         normal.query.value = 'second'
         normal.exclude.value = ''
+        await normal.choose_folders()
+        assert not filter_panel.children and filter_panel.count_label.value == '対象 1件'
+        assert not filter_panel.draft
+        filter_panel.dismiss()
+        assert normal.folder_selection == {('タイプA', '試作')}
         await normal.search()
         assert not normal.results and normal.folder_selection == {('タイプA', '試作')}
         assert normal.folder_button.style is normal.folder_active_style
-        normal.set_folder_selection(set())
+        await normal.choose_folders()
+        filter_panel.reset()
+        filter_panel.apply()
+        assert not normal.folder_selection and not normal.results
         await normal.search()
         assert [Path(result['path']).name for result in normal.results] == [second_pdf]
     normal.close_preview()
@@ -706,7 +717,8 @@ async def exercise(scope, destination):
         assert listing.controls[-1].controls[0].controls[-1].label == 'ASSY51'
     # Selection is the entire model, not the current viewport.
     composite.stock_view = False
-    composite.results = [dict(group,key=str(i)) for i in range(1500)]
+    composite.results = [dict(group, key=str(i), pdfs=[] if i in (4, 1499) else group['pdfs'])
+                         for i in range(1500)]
     await composite.select_all()
     assert len(composite.selection) == 1500 and len(composite.list.controls) == 1500
     row_ids = [id(row) for row in composite.list.controls]
@@ -722,7 +734,7 @@ async def exercise(scope, destination):
     await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
     assert composite.active_key is None
     composite.scroll_offset = composite.list.controls[0].height + 1
-    assert composite.first_visible_group()['key'] == '1'
+    assert composite.first_visible_index(composite.groups()) == 1
     composite.scroll_offset = 0
     composite.set_preview_visibility(True)
     await composite.navigate_key(SimpleNamespace(key='Arrow Down'))
@@ -752,6 +764,18 @@ async def exercise(scope, destination):
     composite.navigation_focused = True
     await scope['page'].on_keyboard_event(SimpleNamespace(key='Arrow Down'))
     assert composite.active_key == '3'
+    await composite.navigate_key(SimpleNamespace(key='ArrowDown'))
+    assert composite.active_key == '5'
+    await composite.navigate_key(SimpleNamespace(key='ArrowUp'))
+    assert composite.active_key == '3'
+    await composite.activate_row('4')
+    assert composite.active_key == '4' and not composite.preview_group['pdfs']
+    with patch.object(composite, 'groups', return_value=[dict(group, key='4', pdfs=[])]):
+        await composite.navigate_key(SimpleNamespace(key='ArrowDown'))
+        await composite.navigate_key(SimpleNamespace(key='ArrowUp'))
+    assert composite.active_key == '4'
+    await composite.navigate_key(SimpleNamespace(key='ArrowDown'))
+    assert composite.active_key == '5'
     with patch.object(composite.key_repeat, 'move', new_callable=AsyncMock) as repeated:
         holding = iter([True, True, False])
         await composite.key_repeat.run(SimpleNamespace(key='Arrow Down'),
@@ -954,6 +978,7 @@ async def serialized_row_lifecycle(destination):
         mode.view.visible = True
         mode.key_target.focus = AsyncMock()
         mode.list.scroll_to = AsyncMock()
+        open_preview = mode.open_preview
         mode.open_preview = AsyncMock()
         base = dict(identifier='PG123', material='SS400', name='ブラケット', keyword='PG123',
                     pdfs=[], pdf_status='未検出', selected=False,
@@ -1117,6 +1142,55 @@ async def serialized_row_lifecycle(destination):
         mode.replace_results(deepcopy(mode.results))
         assert not mode.expanded_keys and not mode.selection and mode.scroll_offset == 0
         assert len(mode.row_cache['0']['pdf'].controls) == 3
+
+        for in_stock in (False, True):
+            groups = [dict(base, key=str(i)) for i in range(5)]
+            for index in (1, 3):
+                groups[index].update(pdfs=[str(destination / f'{index}.pdf')], pdf_status='1件')
+            if in_stock:
+                mode.items = groups
+                mode.show_stock()
+            else:
+                mode.replace_results(groups)
+            mode.scroll_offset = 0
+            await mode.toggle_preview()
+            await open_preview(mode.preview_generation)
+            assert mode.active_key == '1' and Path(mode.image.src).name == '1.pdf'
+            await session.dispatch_event(mode.row_cache['0']['row']._i, 'click', None)
+            assert mode.active_key == '0' and not mode.image.visible
+            await mode.navigate_key(SimpleNamespace(key='ArrowDown'))
+            assert mode.active_key == '1'
+            await mode.navigate_key(SimpleNamespace(key='ArrowDown'))
+            assert mode.active_key == '3'
+            await mode.navigate_key(SimpleNamespace(key='ArrowUp'))
+            assert mode.active_key == '1'
+            await mode.toggle_preview()
+
+            mode.scroll_offset = sum(mode.row_cache[str(i)]['row'].height for i in range(2)) + 1
+            await mode.toggle_preview()
+            await open_preview(mode.preview_generation)
+            assert mode.active_key == '3' and Path(mode.image.src).name == '3.pdf'
+            await mode.toggle_preview()
+            mode.scroll_offset = sum(mode.row_cache[str(i)]['row'].height for i in range(4))
+            mode.list.scroll_to.reset_mock()
+            await mode.toggle_preview()
+            await open_preview(mode.preview_generation)
+            assert mode.active_key == '3' and Path(mode.image.src).name == '3.pdf'
+            mode.list.scroll_to.assert_awaited_once()
+            await mode.toggle_preview()
+
+            for group in groups:
+                group.update(pdfs=[], pdf_status='未検出')
+            mode.render()
+            session.page.update()
+            mode.scroll_offset = sum(mode.row_cache[str(i)]['row'].height for i in range(2)) + 1
+            await mode.toggle_preview()
+            await open_preview(mode.preview_generation)
+            assert mode.active_key == '2' and not mode.image.visible
+            await session.dispatch_event(mode.row_cache['4']['row']._i, 'click', None)
+            await mode.navigate_key(SimpleNamespace(key='ArrowUp'))
+            assert mode.active_key == '4' and not mode.image.visible
+            await mode.toggle_preview()
     finally:
         session.close()
         _context_page.reset(token)

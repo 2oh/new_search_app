@@ -17,6 +17,7 @@ from pdf_catalog import connect, digest, operation_lock
 
 
 DRAWING_NUMBER = re.compile(r'(?<!\d)[0-9]{7,8}(?!\d)')
+VEHICLE_PREFIX = re.compile(r'([0-9]{4})(?![0-9])')
 
 
 def normalized(value):
@@ -68,6 +69,13 @@ def _read_metadata(db):
 def metadata(path):
     with connect(path, True) as db:
         return _read_metadata(db)
+
+
+def imported_vehicle_ids(path):
+    with connect(path, True) as db:
+        _read_metadata(db)
+        return {match[1] for name, in db.execute('SELECT DISTINCT name FROM workbooks')
+                if (match := VEHICLE_PREFIX.match(name))}
 
 
 def read_assy_aliases(db):
@@ -208,7 +216,7 @@ class Catalog:
             if row['assy'] != row['sheet']:
                 row['search_text'] += '\0' + normalized(row['assy'])
             row['search_text'] = fold_search_kana(row['search_text'])
-            match = re.match(r'([0-9]{4})(?![0-9])', row['filename'])
+            match = VEHICLE_PREFIX.match(row['filename'])
             row['product_id'] = match[1] if match else ''
             row['key'] = part_key(identifier, material, row['path'], row['sheet'], row['row_number'])
             row['eligible'] = eligible(number, row['pg'], pg, row['quantity'], row['color'], rules)

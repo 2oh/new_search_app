@@ -212,11 +212,23 @@ def sort_options(field, values):
     return sorted(values)
 
 
-def options(database, field):
+def options(database, field, *, vehicles=None):
     with connect(database, True) as db:
-        expression = field_expression(metadata(db)['schema'], field)
-        values = [row[0] for row in db.execute(f'SELECT DISTINCT {expression} AS option FROM specifications '
-                                               'WHERE option IS NOT NULL ORDER BY option')]
+        schema = metadata(db)['schema']
+        expression = field_expression(schema, field)
+        if vehicles is None:
+            values = {row[0] for row in db.execute(f'SELECT DISTINCT {expression} AS option FROM specifications '
+                                                   'WHERE option IS NOT NULL')}
+        elif schema == SCHEMA:
+            values = {value for vehicle, value in db.execute(
+                f'SELECT vehicle, {expression} AS option FROM specifications WHERE option IS NOT NULL')
+                if vehicle in vehicles}
+        else:
+            allowed = {int(vehicle) for vehicle in vehicles}
+            values = {value for first, last, value in db.execute(
+                f'SELECT first_vehicle, last_vehicle, {expression} AS option FROM specifications '
+                'WHERE option IS NOT NULL')
+                if any(number in allowed for number in range(int(first), int(last or first) + 1))}
     return sort_options(field, values)
 
 

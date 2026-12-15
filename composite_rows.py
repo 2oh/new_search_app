@@ -308,14 +308,14 @@ class CompositeRows:
         if self.view.visible and self.active_tab < 2 and not self.normal.busy():
             await self.key_target.focus()
 
-    def first_visible_group(self):
+    def first_visible_index(self, groups):
         offset = 0
-        for group in self.groups():
+        for index, group in enumerate(groups):
             row = self.row_cache[group['key']]['row']
             if offset + row.height > self.scroll_offset:
-                return group
+                return index
             offset += row.height
-        return self.groups()[-1] if self.groups() else None
+        return len(groups) - 1
 
     def resize_rows(self):
         width = self.page.width or 1400
@@ -449,13 +449,14 @@ class CompositeRows:
             return
         if direction is None:
             return
-        keys = [g['key'] for g in self.groups()]
-        if not keys:
-            return
-        index = keys.index(self.active_key) if self.active_key in keys else (-1 if direction>0 else len(keys))
-        key = keys[max(0,min(len(keys)-1,index+direction))]
-        if key != self.active_key:
-            await self.activate_row(key,scroll=True)
+        groups = self.groups()
+        index = next((i for i, group in enumerate(groups) if group['key'] == self.active_key),
+                     -1 if direction > 0 else len(groups))
+        end = len(groups) if direction > 0 else -1
+        for target in range(index + direction, end, direction):
+            if groups[target]['pdfs']:
+                await self.activate_row(groups[target]['key'], scroll=True)
+                return
 
     def can_navigate(self):
         return (self.view.visible and self.preview_panel.visible and not self.opening_candidate
