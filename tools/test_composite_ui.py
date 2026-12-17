@@ -1127,7 +1127,7 @@ async def serialized_row_lifecycle(destination):
                 connection.patch_targets.clear()
                 button = cached['assy'].content.controls[-1] if source == 'assy' else cached['pdf'].controls[-1]
                 await session.dispatch_event(button._i, 'click', None)
-                assert connection.patch_targets == [cached['row']._i]
+                assert connection.patch_targets == [button._i, cached['row']._i]
                 assert mode.list.controls is initial_rows and mode.row_cache['0'] is cached
                 assert mode.row_cache['1']['assy'].content is other
                 assert mode.scroll_offset == 35

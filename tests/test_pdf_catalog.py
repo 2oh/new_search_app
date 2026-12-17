@@ -51,11 +51,12 @@ class PdfCatalogTests(unittest.TestCase):
         self.assertEqual(2, len(catalog.search(self.database, words, excludes=('newer',), max_results=2)[1]))
 
     def test_kana_variants_match_existing_index_without_changing_filenames(self):
-        names = {'部品 がいど.pdf', '部品 ガイド用.pdf', '部品 ｶﾞｲﾄﾞ.pdf'}
+        names = {'部品 がいど.pdf', '部品 ｶﾞｲﾄﾞ.pdf'}
         extended = '部品 か\u3099いどA.pdf'
+        middle = '部品 ガイド用.pdf'
         other = '部品 カイト.pdf'
         files = []
-        for name in names | {extended, other}:
+        for name in names | {extended, middle, other}:
             path = self.root / 'a' / name
             path.touch()
             files.append(path)
@@ -72,14 +73,14 @@ class PdfCatalogTests(unittest.TestCase):
             self.assertEqual(names, filenames(search_files(words, files)))
             self.assertEqual(names, filenames(catalog.search(self.database, words)[1]))
             _, folders = catalog.search_folders(self.database, ['部品'], excludes=parse_search_query(f'{variant}$'))
-            self.assertEqual({extended, other}, filenames(folders.results({('a',)}, limit=10)[1]))
+            self.assertEqual({extended, middle, other}, filenames(folders.results({('a',)}, limit=10)[1]))
         self.assertEqual({mixed}, filenames(catalog.search(self.database, parse_search_query('ヷナ ǰ'))[1]))
         self.assertEqual(original, self.database.read_bytes())
 
-    def test_right_boundary_for_pdf_search_and_folder_exclusions(self):
-        matches = {'AB30.pdf', 'B30 TOP.pdf', 'b30-2.pdf', 'B30（右）.pdf',
-                   'Ｂ３０用.pdf', 'B301 B30.pdf', '組立 B30.pdf', 'B30_.pdf'}
-        longer = {'B301.pdf', 'Ｂ３０Ａ.pdf', 'Ｂ３０１.pdf', '組立 B30A.pdf'}
+    def test_suffix_for_pdf_search_and_folder_exclusions(self):
+        matches = {'AB30.pdf', 'B301 B30.pdf', '組立 B30.pdf', 'B30 　.pdf', 'TOP B30.pdf'}
+        longer = {'B301.pdf', 'Ｂ３０Ａ.pdf', 'Ｂ３０１.pdf', '組立 B30A.pdf', 'B30 TOP.pdf',
+                  'b30-2.pdf', 'B30（右）.pdf', 'Ｂ３０用.pdf', 'B30_.pdf'}
         files = []
         for name in matches | longer:
             path = self.root / 'a' / name
@@ -93,6 +94,9 @@ class PdfCatalogTests(unittest.TestCase):
         words = parse_search_query('Ｂ３０＄')
         self.assertEqual(matches, names(search_files(words, files)))
         self.assertEqual(matches, names(catalog.search(self.database, words)[1]))
+        _, folders = catalog.search_folders(self.database, words)
+        self.assertEqual(len(matches), folders.count({('a',)}))
+        self.assertEqual(matches, names(folders.results({('a',)}, limit=20)[1]))
         words = parse_search_query('b30')
         self.assertEqual(matches | longer, names(catalog.search(self.database, words)[1]))
         _, folders = catalog.search_folders(self.database, words, excludes=parse_search_query('b30$ ほか'))
@@ -100,7 +104,8 @@ class PdfCatalogTests(unittest.TestCase):
         for query, expected in (
             ('"組立 B30"$', {'組立 B30.pdf'}),
             ('組立/B30$', {'組立 B30.pdf'}),
-            ('B30$/TOP', {'B30 TOP.pdf'}),
+            ('B30$/TOP', {'TOP B30.pdf'}),
+            ('pdf$', set()),
         ):
             self.assertEqual(expected, names(catalog.search(self.database, parse_search_query(query))[1]), query)
 

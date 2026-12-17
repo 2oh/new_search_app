@@ -175,13 +175,15 @@ async def run(root):
                     '空白で区切り（例：Ａ Ｂ Ｃ）、ＡＢＣ全てを含むものを検索します。語順は問いません。',
                     '空白を含む語は " " で囲みます（例："ab c"）。',
                     '',
-                    '語末に $ を付けると、直後に英数字が続く一致を除きます。',
+                    '語末に $ または ＄ を付けると、項目の末尾に一致する場合だけ対象になります。'
+                    '末尾の空白は無視し、PDF名は拡張子を除いて照合します。',
                 ]
                 assert normal.exclude.tooltip.message.splitlines() == [
                     '空白で区切り（例：Ａ Ｂ Ｃ）、ＡＢＣのいずれかを含むものを除外します。',
                     '空白を含む語は " " で囲みます（例："ab c"）。',
                     '',
-                    '語末に $ を付けると、直後に英数字が続かない一致だけで除外します。',
+                    '語末に $ または ＄ を付けると、項目の末尾に一致する場合だけ対象になります。'
+                    '末尾の空白は無視し、PDF名は拡張子を除いて照合します。',
                 ]
                 for field in (normal.query, normal.exclude, composite.query, composite.exclude):
                     assert field.tooltip.tap_to_dismiss is False

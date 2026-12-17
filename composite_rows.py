@@ -1,9 +1,13 @@
 """Reusable result rows and list-local keyboard navigation for composite search."""
+import asyncio
 from collections import OrderedDict
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 import inspect
+from time import perf_counter
 import flet as ft
+from assy_expansion_log import SLOW_EXPANSION_SECONDS, record_slow_expansion
 from part_rules import space_after_thickness
 from app_theme import assy_year_colors
 from composite_catalog import display_bom_folder
@@ -220,7 +224,7 @@ class CompositeRows:
                                         overflow=ft.TextOverflow.ELLIPSIS, tooltip=status))
         if len(pdfs)>2:
             pdf_controls.append(ft.TextButton('折りたたむ' if expanded else f'他{len(pdfs)-2}件を表示',
-                on_click=lambda e:self.expand_row(key), height=28))
+                on_click=partial(self.request_expansion, key), height=28))
         shown = len(pdfs) if expanded else min(2, len(pdfs))
         pdf_height = max(40, shown * 40) + (28 if len(pdfs) > 2 else 0)
         return pdf_controls, max(72, pdf_height + 18)
@@ -273,7 +277,7 @@ class CompositeRows:
             height += line_height
         if hidden:
             controls.append(ft.TextButton('折りたたむ' if expanded else f'… 使用ASSYをすべて表示（{len(seen)}件）',
-                height=28, on_click=lambda e:self.expand_row(group['key'])))
+                height=28, on_click=partial(self.request_expansion, group['key'])))
             height += 28
         return ft.Container(ft.Column(controls, spacing=0)), height
 
@@ -289,6 +293,59 @@ class CompositeRows:
         if display_sheet is not None and display_sheet != occurrence['sheet']:
             tooltip += f"\n元シート名：{occurrence['sheet']}"
         return tooltip
+
+    async def request_expansion(self, key, event):
+        cached = self.row_cache.get(key)
+        if (cached is None or cached.get('expanding') or self.normal.busy()
+                or not self.view.visible or self.active_tab >= 2):
+            return
+        button = event.control
+        started = perf_counter()
+        work_started = None
+        label, disabled = button.content, button.disabled
+        expanded = key not in self.expanded_keys
+        tab, preview = self.active_tab, self.preview_panel.visible
+        parts = len(self.groups())
+        group = cached['group']
+        outcome = 'cancelled'
+        cached['expanding'] = True
+        try:
+            button.content = '展開中…' if expanded else '折りたたみ中…'
+            button.disabled = True
+            button.update()
+            # Let the Flet transport send the status patch before building controls.
+            await asyncio.sleep(0)
+            if (self.row_cache.get(key) is cached and self.view.visible and self.active_tab == tab
+                    and self.preview_panel.visible == preview and not self.normal.busy()):
+                work_started = perf_counter()
+                self.expand_row(key)
+                outcome = 'completed'
+        except Exception:
+            outcome = 'failed'
+            raise
+        finally:
+            cached.pop('expanding', None)
+            button.content = label
+            button.disabled = disabled
+            if outcome != 'completed' and self.row_cache.get(key) is cached:
+                if any(control is button for control in
+                       (*cached['pdf'].controls, *cached['assy'].content.controls)):
+                    try:
+                        button.update()
+                    except Exception:
+                        # Preserve the original failure during a client disconnect.
+                        pass
+            finished = perf_counter()
+            if work_started is None:
+                work_started = finished
+            if finished - started >= SLOW_EXPANSION_SECONDS:
+                await asyncio.to_thread(
+                    record_slow_expansion, expanded=expanded, stock_view=tab == 1,
+                    preview=preview, parts=parts, occurrences=len(group['occurrences']),
+                    pdfs=len(group['pdfs']), wait_seconds=work_started - started,
+                    work_seconds=finished - work_started, total_seconds=finished - started,
+                    outcome=outcome,
+                )
 
     def expand_row(self, key):
         if self.normal.busy():

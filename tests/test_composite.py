@@ -129,7 +129,7 @@ class CompositeTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.catalog.search(start='2026-12-01',end='2026-11-01')
         self.assertTrue(any(o['product_id'] == '' for g in all_groups for o in g['occurrences']))
 
-    def test_match_fields_use_the_same_boundary_kana_and_exclude_checks(self):
+    def test_match_fields_use_the_same_suffix_kana_and_exclude_checks(self):
         contains, excludes = 'ぶらけっと ＳＳ４００＄', '取付金具'
         evidence = catalog.PartSearchEvidence(self.catalog.info['root'], contains, excludes, False)
         group, = self.catalog.search(contains=contains, excludes=excludes, evidence=evidence)
@@ -140,16 +140,16 @@ class CompositeTests(unittest.TestCase):
             self.assertEqual(detail['matches'], [('ブラケット', '元品名', 'ブラケット'), ('ss400$', '材料', 'SS400')])
             self.assertEqual(detail['pdfs'], [])
 
-    def test_right_boundary_for_composite_bom_and_pdf_filename_terms(self):
+    def test_suffix_for_composite_bom_and_pdf_filename_terms(self):
         rows = [(1, 'H8246103', 'AB30'), (2, 'H8765432', 'Ｂ３０１'),
-                (5, 'H2222222', 'B30A'), (9, 'H3333333', 'B30A')]
+                (5, 'H2222222', 'B30\n後注'), (9, 'H3333333', 'B30（右）')]
         with closing(sqlite3.connect(self.database)) as db, db:
             db.executemany("UPDATE parts SET number=?,pg='',name=?,search_text=? WHERE id=?",
                            [(number, name, catalog.normalized('\0'.join((number, name, 'SS400'))), key)
                             for key, number, name in rows])
         model = catalog.Catalog(self.database)
-        valid = self.root / 'B30（右）8765432.pdf'
-        later_match = self.root / 'Ｂ３０Ａ B30用 3333333.pdf'
+        valid = self.root / '8765432 B30.pdf'
+        later_match = self.root / 'Ｂ３０Ａ B30用 3333333 B30 　.pdf'
         longer = self.root / 'B301 2222222.pdf'
         excluded = self.root / 'B30 2222222 NG.pdf'
         paths = [valid, later_match, longer, excluded]
@@ -166,10 +166,18 @@ class CompositeTests(unittest.TestCase):
         self.assertEqual({row['product_id']: row['hits'] for row in sheets}, {'0001': 2, '1003': 1})
 
         candidates, groups, sheets = search('B30', 'B30$')
-        self.assertEqual([longer], candidates)
+        self.assertEqual([longer, excluded], candidates)
         self.assertEqual({'H8765432', 'H2222222', 'H3333333'}, {g['identifier'] for g in groups})
         self.assertEqual({row['product_id']: row['hits'] for row in sheets},
                          {'0001': 1, '1002': 1, '1003': 1})
+
+        evidence = catalog.PartSearchEvidence(model.info['root'], 'AB30$/SS400$', '', False)
+        group, = model.search(contains=evidence.contains, evidence=evidence)
+        self.assertEqual(group['identifier'], 'H8246103')
+        detail = evidence.detail(group['key'], 0)
+        self.assertEqual({value for _, _, value in detail['matches']}, {'ab30', 'ss400'})
+        self.assertEqual([], model.search(contains='B30$/後注'))
+        self.assertEqual(['H2222222'], [g['identifier'] for g in model.search(contains='B30/後注')])
 
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute('UPDATE parts SET name=?, search_text=? WHERE id=1',
@@ -230,8 +238,8 @@ class CompositeTests(unittest.TestCase):
         self.assertEqual(guide['name'], fullwidth)
         self.assertEqual(self.database.read_bytes(), original)
 
-        paths = [self.root/'ｷﾞﾔ 8246103.pdf', self.root/'ギヤ 87654321.pdf',
-                 self.root/'ぎや 3333333.pdf', self.root/'ぎやA 4444444.pdf']
+        paths = [self.root/'8246103 ｷﾞﾔ.pdf', self.root/'87654321 ギヤ.pdf',
+                 self.root/'3333333 ぎや.pdf', self.root/'4444444 ぎやA.pdf']
         for query in ('ぎや$', 'ギヤ$', 'ｷﾞﾔ$'):
             candidates, matches = catalog.prepare_pdf_search(paths, contains=query)
             self.assertEqual(paths, candidates)

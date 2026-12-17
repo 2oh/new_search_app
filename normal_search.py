@@ -47,20 +47,25 @@ class SearchTerms:
 
     def __init__(self, words):
         self.substrings = []
-        self.boundaries = []
+        suffixes = []
         for word in words:
             if len(word) > 1 and word.endswith('$'):
-                self.boundaries.append(re.compile(re.escape(word[:-1]) + r'(?![a-z0-9])'))
+                suffixes.append(word[:-1])
             else:
                 self.substrings.append(word)
+        self.suffixes = tuple(suffixes)
 
     def matches_all(self, text):
-        return all(word in text for word in self.substrings) and (
-            not self.boundaries or all(pattern.search(text) for pattern in self.boundaries))
+        if not all(word in text for word in self.substrings):
+            return False
+        if not self.suffixes:
+            return True
+        fields = [field.rstrip() for field in text.split('\0')]
+        return all(any(field.endswith(suffix) for field in fields) for suffix in self.suffixes)
 
     def matches_any(self, text):
         return any(word in text for word in self.substrings) or (
-            bool(self.boundaries) and any(pattern.search(text) for pattern in self.boundaries))
+            bool(self.suffixes) and any(field.rstrip().endswith(self.suffixes) for field in text.split('\0')))
 
 
 def path_key(path):
