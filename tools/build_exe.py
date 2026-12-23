@@ -38,6 +38,7 @@ def main():
                '--specpath', str(work), '--paths', str(root),
                '--icon', str(root / 'assets/app_icon.ico'),
                '--add-data', f'{root / "assets"};assets',
+               '--add-data', f'{root / "RELEASE_NOTES.txt"};.',
                '--add-data', f'{client};flet-client',
                '--add-data', f'{tools / "fixtures/app_a_excel_test.xlsx"};selftest_data',
                '--add-data', f'{tools / "fixtures/pdfs"};selftest_data/pdfs',

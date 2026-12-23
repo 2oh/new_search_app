@@ -32,7 +32,7 @@ from openpyxl import load_workbook
 CONFIG_FILE = "config.json"
 PREVIEW_CACHE_DIR = "preview_cache"
 APP_ICON_FILE = "assets/app_icon.ico"
-APP_VERSION = "v1.4.47"
+APP_VERSION = "v1.4.48"
 PDF_PREVIEW_DPI = 180
 APP_WINDOW_TITLE = f"図面PDF検索結合ツール {APP_VERSION}"
 # None: append the window title. At release, set this to APP_VERSION (e.g. v1.1.1).
@@ -3674,13 +3674,33 @@ def main(page: ft.Page):
         def close_settings(e):
             page.pop_dialog()
             page.run_task(reference_data.refresh)
+        def open_release_notes(e):
+            notes_path = Path(__file__).resolve().with_name('RELEASE_NOTES.txt')
+            if getattr(sys, 'frozen', False):
+                notes_path = resource_path('RELEASE_NOTES.txt')
+            try:
+                notes = notes_path.read_text(encoding='utf-8-sig')
+            except (OSError, UnicodeError):
+                notes = 'リリースノートを読み込めませんでした。'
+            page.show_dialog(ft.AlertDialog(
+                modal=True,
+                title=ft.Text('リリースノート'),
+                content=ft.Container(
+                    width=min(760, max(240, (page.width or 1400) - 140)),
+                    height=min(580, max(130, (page.height or 900) - 200)),
+                    content=ft.Column([ft.Text(notes, selectable=True)], scroll=ft.ScrollMode.AUTO),
+                ),
+                actions=[ft.TextButton('閉じる', on_click=lambda e: page.pop_dialog())],
+            ))
+
         page.show_dialog(ft.AlertDialog(
             modal=True, title=ft.Text('設定'),
             content=ft.Container(width=normal_mode.publish_field.width, height=min(340, max(260, (page.height or 900)-200)), content=ft.Column([
                 normal_mode.publish_field, full_path, normal_mode.publish_button,
                 ft.Text('PDF索引・構成部品表DB・仕様DBの共通配信元です。変更後は最新データ取得を実行してください。', size=12),
                 ft.Divider(), theme_picker], tight=True, spacing=12, scroll=ft.ScrollMode.AUTO)),
-            actions=[ft.TextButton('閉じる', on_click=close_settings)]))
+            actions=[ft.TextButton('リリースノート', on_click=open_release_notes),
+                     ft.TextButton('閉じる', on_click=close_settings)]))
     data_settings_button = ft.OutlinedButton('設定', icon=ft.Icons.SETTINGS_OUTLINED, on_click=open_data_settings, width=112, height=36)
     exit_button.width = 112
     exit_button.height = 36

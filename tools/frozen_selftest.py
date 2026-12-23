@@ -59,6 +59,24 @@ async def run_test(app, bundle, destination):
     try:
         sys.setprofile(capture)
         app.main(page)
+        notes_checks = []
+        # Source regression tests can also call this helper on pre-v1.4.48 versions.
+        app_version = tuple(int(part) for part in app.APP_VERSION.removeprefix('v').split('.'))
+        if getattr(sys, 'frozen', False) or app_version >= (1, 4, 48):
+            scope['open_data_settings']()
+            settings = page._dialogs.controls[-1]
+            notes_button = next(button for button in settings.actions if button.content == 'リリースノート')
+            notes_button.on_click(None)
+            notes_dialog = page._dialogs.controls[-1]
+            notes_root = bundle if getattr(sys, 'frozen', False) else Path(app.__file__).resolve().parent
+            expected_notes = (notes_root / 'RELEASE_NOTES.txt').read_text(encoding='utf-8-sig')
+            assert any(line.startswith(f'{app.APP_VERSION} ') for line in expected_notes.splitlines())
+            assert expected_notes in list(visible_texts(notes_dialog))
+            notes_dialog.actions[0].on_click(None)
+            assert not notes_dialog.open and settings.open
+            settings.actions[-1].on_click(None)
+            assert not settings.open
+            notes_checks.append('release notes available in Settings')
         await scope['pick_excel_result']([SimpleNamespace(path=str(destination / 'app_a_excel_test.xlsx'))])
         scope['sheet_dropdown'].value = '基本確認'
         scope['on_sheet_change'](None)
@@ -185,7 +203,7 @@ async def run_test(app, bundle, destination):
         (destination / 'SELFTEST_PASS.json').write_text(json.dumps({
             'frozen': bool(getattr(sys, 'frozen', False)),
             'version': app.APP_VERSION,
-            'checks': ['Excel', 'search', 'manual selection', 're-search', 'output PDF filename and folder text after search', 'preview', 'PDF 2 pages', 'CSV 6 rows / 21 columns', 'title in paired output filenames', 'version-only label', 'one-click close'] + (['Explorer shortcut creation'] if shortcut_checked else []) + normal_checks,
+            'checks': ['Excel', 'search', 'manual selection', 're-search', 'output PDF filename and folder text after search', 'preview', 'PDF 2 pages', 'CSV 6 rows / 21 columns', 'title in paired output filenames', 'version-only label', 'one-click close'] + (['Explorer shortcut creation'] if shortcut_checked else []) + normal_checks + notes_checks,
         }, indent=2), encoding='utf-8')
     finally:
         sys.setprofile(old_profile)
