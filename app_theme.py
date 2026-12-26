@@ -30,6 +30,13 @@ def apply_theme(page, choice):
     return choice
 
 
+def update_tab_count(tab, count):
+    badge = tab.label.controls[1]
+    badge.content.value = str(count)
+    badge.bgcolor = ft.Colors.TERTIARY if count else ft.Colors.PRIMARY
+    badge.content.color = ft.Colors.ON_TERTIARY if count else ft.Colors.ON_PRIMARY
+
+
 def assy_year_colors(vehicle_id: str, mode: ft.ThemeMode):
     prefix = vehicle_id[:2]
     if len(prefix) != 2 or not prefix.isascii() or not prefix.isdigit():

@@ -16,11 +16,34 @@ import composite_stock as stock
 from composite_export import export_parts
 from composite_fixture import create
 from normal_search import SearchLimitExceeded
+from part_rules import space_after_thickness
 import pdf_catalog
 from openpyxl import load_workbook
 
 
 class CompositeTests(unittest.TestCase):
+    def test_workbook_stem_opt_in_with_includes_excludes_and_details(self):
+        for search in (self.catalog.search, self.catalog.search_sheets):
+            self.assertEqual(search(contains='1002_製品$'), [])
+            self.assertEqual(search(contains='タイプB', workbook_names=True), [])
+            self.assertEqual(search(contains='xlsx$', workbook_names=True), [])
+            self.assertEqual(search(workbook_names=True), search())
+        query = dict(contains='1002_製品$/取付金具', workbook_names=True)
+        evidence = catalog.PartSearchEvidence(self.catalog.info['root'], query['contains'], '', False,
+                                             workbook_names=True)
+        group, = self.catalog.search(**query, evidence=evidence)
+        self.assertEqual({item['product_id'] for item in group['occurrences']}, {'1002'})
+        details = evidence.detail(group['key'], 0)
+        self.assertTrue(details['bom_match'])
+        self.assertIn(('1002_製品$', '構成部品表ファイル名', '1002_製品'), details['matches'])
+        self.assertIn(('取付金具', '元品名', '取付金具'), details['matches'])
+        sheet, = self.catalog.search_sheets(**query)
+        self.assertEqual(sheet['product_id'], '1002')
+        excluded = dict(excludes='1002_製品$', workbook_names=True)
+        self.assertTrue(self.catalog.search(ids='1002', excludes=excluded['excludes']))
+        self.assertEqual(self.catalog.search(ids='1002', **excluded), [])
+        self.assertEqual(self.catalog.search_sheets(ids='1002', **excluded), [])
+
     def test_specification_vehicle_intersection_in_part_and_sheet_results(self):
         for search in (self.catalog.search, self.catalog.search_sheets):
             self.assertTrue(search(ids='0001', vehicles={'0001', '1002'}))
@@ -320,6 +343,14 @@ class CompositeTests(unittest.TestCase):
         self.assertEqual((loaded['key'], loaded['identifier'], loaded['keyword'], loaded['pdfs']),
                          (merged['key'], 'AB0123456-7', 'AB0123456-7', [str(pdf)]))
         self.assertEqual(len(loaded['occurrences']), 2)
+
+    def test_2b_finish_keeps_its_leading_digit_in_material_output(self):
+        for material, expected in (
+                ('SUS304 t2.02B', 'SUS304 t2.0 2B'),
+                ('SUS304 t2.02 B', 'SUS304 t2.0 2B'),
+                ('SUS304 t2.0 2B', 'SUS304 t2.0 2B'),
+                ('SUS304 t2.02#600', 'SUS304 t2.02 #600')):
+            self.assertEqual(space_after_thickness(material), expected)
 
     def test_material_grouping_formats_spaces_and_fullwidth_alnum(self):
         examples = (

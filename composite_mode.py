@@ -88,6 +88,7 @@ class CompositeMode(CompositeRows):
         self.query = ft.TextField(label='検索文字列', hint_text=INCLUDE_HINT, expand=True, on_submit=self.search)
         self.exclude = ft.TextField(label='除く文字列', hint_text=EXCLUDE_HINT, expand=True, on_submit=self.search)
         self.search_pdf_names = ft.Checkbox(label='PDFファイル名からも検索', value=False, width=200)
+        self.search_workbook_names = ft.Checkbox(label='構成部品表ファイル名からも検索', value=False, width=228)
         self.progress = ft.ProgressBar(value=None, visible=False, width=140)
         self.search_button = ft.Button('検索', width=76, on_click=self.search)
         self.clear_button = ft.OutlinedButton('条件クリア', on_click=self.clear_conditions)
@@ -107,7 +108,8 @@ class CompositeMode(CompositeRows):
         self.conditions_active_style = ft.ButtonStyle(
             bgcolor={ft.ControlState.DEFAULT: ft.Colors.AMBER_400, ft.ControlState.HOVERED: ft.Colors.AMBER_300},
             color=ft.Colors.BLACK)
-        self.filter_fields = ft.Row([self.ids, self.start, self.end, self.search_pdf_names], spacing=6, wrap=True)
+        self.filter_fields = ft.Row([self.ids, self.start, self.end, self.search_pdf_names, self.search_workbook_names],
+                                    spacing=6)
         self.filter_actions = ft.Row([self.folder_filter_button, self.assy_filter_button,
                                       self.conditions_button, self.new_specification_button], spacing=6, wrap=True)
         self.filters = ft.Container(ft.Column([self.filter_fields, self.filter_actions], spacing=6))
@@ -259,7 +261,8 @@ class CompositeMode(CompositeRows):
 
     def resize_filter_row(self, right_edge, left_edge=0):
         vehicle_width, date_width = 130, 150
-        field_width = vehicle_width + 2 * date_width + self.search_pdf_names.width + 3 * self.filter_fields.spacing
+        field_width = (vehicle_width + 2 * date_width + self.search_pdf_names.width
+                       + self.search_workbook_names.width + 4 * self.filter_fields.spacing)
         action_width = sum(button.width for button in self.filter_actions.controls) + 3 * self.filter_actions.spacing
         self.filters.width = max(right_edge, left_edge + max(field_width, action_width))
         self.filters.padding = ft.Padding.only(left=left_edge)
@@ -313,6 +316,7 @@ class CompositeMode(CompositeRows):
         for field in (self.query, self.exclude, self.ids, self.start, self.end):
             field.value = ''
         self.search_pdf_names.value = False
+        self.search_workbook_names.value = False
         self.clear_filter_choices()
 
     def clear_filter_choices(self, event=None):
@@ -404,6 +408,7 @@ class CompositeMode(CompositeRows):
             self.page.update()
             return
         search_pdf_names = self.search_pdf_names.value
+        search_workbook_names = self.search_workbook_names.value
         self.message('検索しています…')
         self.progress.visible = True
         self.progress.value = None
@@ -413,6 +418,7 @@ class CompositeMode(CompositeRows):
         try:
             model = await self.ensure_catalog()
             conditions = dict(contains=self.query.value or '', excludes=self.exclude.value or '',
+                              workbook_names=search_workbook_names,
                               folders=set(self.folders), sheets=set(self.sheets),
                               ids=(self.ids.value or '').translate(HALFWIDTH_INPUT),
                               start=(self.start.value or '').translate(HALFWIDTH_INPUT),
@@ -428,7 +434,8 @@ class CompositeMode(CompositeRows):
                 evidence = None
                 if not sheet_search:
                     evidence = catalog.PartSearchEvidence(model.info['root'], conditions['contains'],
-                                                         conditions['excludes'], search_pdf_names)
+                                                         conditions['excludes'], search_pdf_names,
+                                                         workbook_names=search_workbook_names)
                     search_options['evidence'] = evidence
                 # When PDF filename search is off, assemble BOM results before fetching attachments.
                 rows = None if search_pdf_names else search_rows(**search_options)

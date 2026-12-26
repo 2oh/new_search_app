@@ -1,4 +1,6 @@
 """Open a source sheet for interactive Excel editing."""
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import subprocess
@@ -6,6 +8,32 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 import uuid
+
+
+EXCEL_BUSY = 'Excelを操作できません。セルの入力を終えるか、ダイアログを閉じてから、使用ASSYを開き直してください。'
+EXCEL_BUSY_CODES = {0x80010001, 0x8001010A, 0x800AC472}
+
+
+class ExcelBusyError(RuntimeError):
+    def __init__(self):
+        super().__init__(EXCEL_BUSY)
+
+
+def sheet_open_logger():
+    logger = logging.getLogger(__name__ + '.open-sheet')
+    if not logger.handlers:
+        try:
+            local = Path(os.environ.get('LOCALAPPDATA') or Path.home())
+            path = local / 'DrawingPdfSearch' / 'open-sheet.log'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handler = RotatingFileHandler(path, maxBytes=256 * 1024, backupCount=1, encoding='utf-8')
+            handler.setFormatter(logging.Formatter('%(asctime)s %(process)d %(message)s'))
+            logger.addHandler(handler)
+            logger.setLevel(logging.INFO)
+            logger.propagate = False
+        except OSError:
+            logger.addHandler(logging.NullHandler())
+    return logger
 
 
 def create_sheet_shortcut(path, sheet_name, directory):
@@ -37,18 +65,22 @@ def create_sheet_shortcut(path, sheet_name, directory):
         pythoncom.CoUninitialize()
 
 
-def find_open_workbook(path, pythoncom, client):
+def workbook_in(app, path):
     target = os.path.normcase(str(path))
-    try:
-        active = client.GetActiveObject('Excel.Application')
-        for book in active.Workbooks:
-            if os.path.normcase(book.FullName) == target:
-                return book
-    except (pythoncom.com_error, AttributeError):
-        pass
+    return next((book for book in app.Workbooks if os.path.normcase(book.FullName) == target), None)
 
-    # Excel publishes workbook monikers even when another instance owns the
-    # application entry. Bind only to a workbook already present in the ROT.
+
+def active_excel(pythoncom, client):
+    try:
+        return client.GetActiveObject('Excel.Application')
+    except pythoncom.com_error as exc:
+        if exc.hresult != -2147221021:  # MK_E_UNAVAILABLE
+            raise
+        return None
+
+
+def workbook_in_rot(path, pythoncom, client):
+    target = os.path.normcase(str(path))
     running = pythoncom.GetRunningObjectTable()
     context = pythoncom.CreateBindCtx(0)
     for moniker in running.EnumRunning():
@@ -57,16 +89,14 @@ def find_open_workbook(path, pythoncom, client):
                 continue
             book = client.Dispatch(running.GetObject(moniker).QueryInterface(pythoncom.IID_IDispatch))
             if os.path.normcase(book.FullName) == target:
-                return book
+                return book, book.Application
         except (pythoncom.com_error, AttributeError):
             # A workbook can close between enumeration and lookup.
             continue
     return None
 
 
-def visible_excel_apps(pythoncom, client):
-    import pywintypes
-    import win32con
+def visible_excel_windows():
     import win32gui
 
     windows = []
@@ -77,6 +107,14 @@ def visible_excel_apps(pythoncom, client):
         return True
 
     win32gui.EnumWindows(collect_excel, None)
+    return windows
+
+
+def visible_excel_apps(pythoncom, client, windows):
+    import pywintypes
+    import win32con
+    import win32gui
+
     for hwnd in windows:
         sheets = []
 
@@ -96,7 +134,7 @@ def visible_excel_apps(pythoncom, client):
                                                         win32con.SMTO_ABORTIFHUNG, 250)
                 dispatch = pythoncom.ObjectFromLresult(result, pythoncom.IID_IDispatch, 0)
                 app = client.Dispatch(dispatch).Application
-            except (pywintypes.error, pythoncom.com_error):
+            except (pywintypes.error, pythoncom.com_error, AttributeError):
                 # The window may have closed or may be busy in a modal dialog.
                 continue
 
@@ -104,17 +142,38 @@ def visible_excel_apps(pythoncom, client):
             break
 
 
-def find_running_excel(pythoncom, client):
-    app = next(visible_excel_apps(pythoncom, client), None)
-    if app is not None:
-        return app
+def find_excel_target(path, pythoncom, client):
+    windows = visible_excel_windows()
+    active = usable = None
+    automation_unavailable = False
     try:
-        app = client.GetActiveObject('Excel.Application')
-        return app if app.Visible else None
-    except pythoncom.com_error as exc:
-        if exc.hresult != -2147221021:  # MK_E_UNAVAILABLE
-            raise
-        return None
+        active = active_excel(pythoncom, client)
+        if active is not None:
+            book = workbook_in(active, path)
+            if book is not None:
+                return book, active
+            if active.Visible and active.Ready:
+                usable = active
+    except AttributeError:
+        # An incomplete automation object can still have a native window.
+        automation_unavailable = True
+    existing = workbook_in_rot(path, pythoncom, client)
+    if existing is not None:
+        return existing
+    for app in visible_excel_apps(pythoncom, client, windows):
+        try:
+            book = workbook_in(app, path)
+            if book is not None:
+                return book, app
+            if usable is None and app.Ready:
+                usable = app
+        except (pythoncom.com_error, AttributeError):
+            continue
+    if usable is not None:
+        return None, usable
+    if windows or active is not None or automation_unavailable:
+        raise ExcelBusyError()
+    return None, None
 
 
 def excel_executable():
@@ -160,16 +219,13 @@ def start_excel(bootstrap_path, pythoncom, client):
         subprocess.Popen(command)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
-        book = find_open_workbook(bootstrap_path, pythoncom, client)
-        if book is not None:
-            return book
-        for app in visible_excel_apps(pythoncom, client):
-            try:
-                for book in app.Workbooks:
-                    if os.path.normcase(book.FullName) == os.path.normcase(str(bootstrap_path)):
-                        return book
-            except (pythoncom.com_error, AttributeError):
-                continue
+        try:
+            book, app = find_excel_target(bootstrap_path, pythoncom, client)
+            if book is not None:
+                return book, app
+        except (ExcelBusyError, pythoncom.com_error):
+            # The first workbook may not be registered until startup finishes.
+            pass
         time.sleep(0.2)
     raise TimeoutError('Excelの起動完了を確認できませんでした。Excelの画面を確認してから、使用ASSYを開き直してください。')
 
@@ -182,31 +238,45 @@ def open_sheet(path, sheet_name):
     import win32com.client
     pythoncom.CoInitialize()
     startup_dir = bootstrap = app = book = sheet = None
+    logger = sheet_open_logger()
+    started = time.monotonic()
+    stage = 'locate_excel'
     try:
-        book = find_open_workbook(path, pythoncom, win32com.client)
+        logger.info('%s begin', stage)
+        book, app = find_excel_target(path, pythoncom, win32com.client)
+        logger.info('%s done target=%s', stage, 'open' if book is not None else 'running' if app is not None else 'closed')
+        if app is None:
+            stage = 'start_excel'
+            logger.info('%s begin', stage)
+            startup_dir = TemporaryDirectory(prefix='drawing-pdf-excel-', ignore_cleanup_errors=True)
+            bootstrap_path = Path(startup_dir.name) / f'Excel起動用-{uuid.uuid4().hex[:8]}.xlsx'
+            bootstrap, app = start_excel(bootstrap_path, pythoncom, win32com.client)
+            logger.info('%s done', stage)
+            stage = 'locate_target_after_start'
+            logger.info('%s begin', stage)
+            book, target_app = find_excel_target(path, pythoncom, win32com.client)
+            if book is not None:
+                app = target_app
+            logger.info('%s done', stage)
+        stage = 'check_excel_ready'
+        if not app.Ready:
+            raise ExcelBusyError()
         if book is None:
-            app = find_running_excel(pythoncom, win32com.client)
-            if app is None:
-                startup_dir = TemporaryDirectory(prefix='drawing-pdf-excel-', ignore_cleanup_errors=True)
-                bootstrap_path = Path(startup_dir.name) / f'Excel起動用-{uuid.uuid4().hex[:8]}.xlsx'
-                bootstrap = start_excel(bootstrap_path, pythoncom, win32com.client)
-                app = bootstrap.Application
-                book = find_open_workbook(path, pythoncom, win32com.client)
-                if book is not None:
-                    app = book.Application
-            if book is None:
-                previous_security, previous_events = app.AutomationSecurity, app.EnableEvents
+            stage = 'open_workbook'
+            logger.info('%s begin', stage)
+            previous_security, previous_events = app.AutomationSecurity, app.EnableEvents
+            try:
+                app.AutomationSecurity = 3
+                app.EnableEvents = False
+                book = app.Workbooks.Open(str(path), UpdateLinks=0, ReadOnly=False, Notify=True)
+            finally:
                 try:
-                    app.AutomationSecurity = 3
-                    app.EnableEvents = False
-                    book = app.Workbooks.Open(str(path), UpdateLinks=0, ReadOnly=False, Notify=True)
+                    app.EnableEvents = previous_events
                 finally:
-                    try:
-                        app.EnableEvents = previous_events
-                    finally:
-                        app.AutomationSecurity = previous_security
-        else:
-            app = book.Application
+                    app.AutomationSecurity = previous_security
+            logger.info('%s done', stage)
+        stage = 'activate_sheet'
+        logger.info('%s begin', stage)
         if bootstrap is not None and bootstrap.Saved:
             bootstrap.Close(False)
             bootstrap = None
@@ -222,11 +292,21 @@ def open_sheet(path, sheet_name):
         user32.SetForegroundWindow.argtypes = [wintypes.HWND]
         user32.ShowWindow(app.Hwnd, 3)
         user32.SetForegroundWindow(app.Hwnd)
+        logger.info('%s done elapsed_ms=%d', stage, (time.monotonic() - started) * 1000)
+    except Exception as exc:
+        hresult = getattr(exc, 'hresult', None)
+        logger.info('%s failed error=%s hresult=%s elapsed_ms=%d', stage, type(exc).__name__, hresult,
+                    (time.monotonic() - started) * 1000)
+        if hresult is not None and (hresult & 0xFFFFFFFF) in EXCEL_BUSY_CODES:
+            raise ExcelBusyError() from exc
+        if isinstance(exc, AttributeError):
+            raise ExcelBusyError() from exc
+        raise
     finally:
         try:
             if bootstrap is not None and bootstrap.Saved:
                 bootstrap.Close(False)
-        except pythoncom.com_error:
+        except (pythoncom.com_error, AttributeError):
             # Excel may have closed the temporary book while showing an error.
             pass
         finally:

@@ -149,6 +149,18 @@ class NormalPreview:
             return [ft.Container(number, width=ROW_NUMBER_WIDTH), path_cell, name_cell,
                     ft.Container(date, width=85), ft.Container(check, width=66, alignment=ft.Alignment.CENTER)]
 
+        def link(value, path, select_in_explorer, tooltip, *, color=None, lines=1):
+            async def open_link(event):
+                if self.can_navigate() and self.preview_rows is current_rows:
+                    await self.focus_preview()
+                    if self.can_navigate() and self.preview_rows is current_rows:
+                        await self.open_pdf(path, select_in_explorer)
+
+            # TextSpan handles hits on the text itself, so the rest of the cell selects the row.
+            span = ft.TextSpan(value, on_click=open_link)
+            return ft.Text(spans=[span], color=color, max_lines=lines,
+                           overflow=ft.TextOverflow.ELLIPSIS, tooltip=tooltip)
+
         self.preview_heading.controls = columns(
             ft.Text('項番'), ft.Text('パス'),
             ft.Row([ft.Text('ファイル名', size=12, weight=ft.FontWeight.BOLD, width=FILE_NAME_TITLE_WIDTH),
@@ -183,10 +195,8 @@ class NormalPreview:
             self.preview_checks[key] = checkbox
             check = self.stocked_checkbox(checkbox) if not self.preview_stock and key in stacked else checkbox
             self.preview_rows.append(ft.Container(ft.Row(columns(
-                ft.Text(str(index + 1)), ft.Text(self.folder_label(path), max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS, tooltip=str(Path(path).parent)),
-                ft.Text(Path(path).name + status, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
-                        tooltip=path + status),
+                ft.Text(str(index + 1)), link(self.folder_label(path), path, True, str(Path(path).parent)),
+                link(Path(path).name + status, path, False, path + status, color=ft.Colors.PRIMARY, lines=2),
                 ft.Text(date, size=13), check), spacing=COLUMN_GAP), on_click=select, height=ROW_HEIGHT,
                 padding=ft.Padding.symmetric(horizontal=6),
                 border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.OUTLINE_VARIANT))))

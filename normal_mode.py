@@ -7,6 +7,7 @@ import uuid
 
 import flet as ft
 import flet_datatable2 as dt2
+from app_theme import update_tab_count
 import pdf_catalog
 from update_age import format_updated
 from normal_search import StackStore, add_to_stack, file_info, parse_search_query, path_key, search_files
@@ -124,7 +125,7 @@ class NormalMode(NormalPreview):
         self.status_slot = ft.Container(expand=True, alignment=ft.Alignment.CENTER_LEFT)
         self.toolbar = ft.Row([self.status_slot, self.toolbar_actions],
             height=TOOLBAR_HEIGHT, spacing=8)
-        self.result_tab = ft.Tab(label='検索結果')
+        self.result_tab = ft.Tab(label=self.header('検索結果', 0, ft.Colors.PRIMARY))
         stack_label = self.header('ストック', 0, ft.Colors.PRIMARY)
         stack_label.tight = True
         stack_label.controls.append(self.clear_stock_button)
@@ -525,8 +526,8 @@ class NormalMode(NormalPreview):
         self.selection.difference_update(stacked)
         output_count = sum(i['selected'] for i in self.items)
         self.update_folder_button()
-        self.result_tab.label = self.header('検索結果', len(self.results), ft.Colors.PRIMARY)
-        self.stack_tab.label.controls[1].content.value = str(len(self.items))
+        update_tab_count(self.result_tab, len(self.results))
+        update_tab_count(self.stack_tab, len(self.items))
         self.export_button.disabled = self.busy() or self.pending_selection > 0 or not output_count or bool(self.load_error)
         self.refresh_stock_actions(output_count)
         self.open_button.disabled = self.export_button.disabled

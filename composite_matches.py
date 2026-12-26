@@ -51,6 +51,7 @@ def match_dialog(page, evidence, group, number, close, dismissed):
         text(f"項番 {number}  {group['identifier']}  {group['name']}  {group['material']}"),
         text(f'検索文字列  {includes}\n除く文字列  {excludes}'),
         text(f'PDFファイル名からも検索  {found_in_pdfs}'),
+        text(f'構成部品表ファイル名からも検索  {"使用" if evidence.workbook_names else "未使用"}'),
     ], spacing=3)
 
     def redraw():

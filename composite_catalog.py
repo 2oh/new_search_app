@@ -192,9 +192,10 @@ def date_bound(value, end=False):
 class PartSearchEvidence:
     """Capture source rows and PDF-number links for a single part search."""
 
-    def __init__(self, root, contains, excludes, pdf_names):
+    def __init__(self, root, contains, excludes, pdf_names, *, workbook_names=False):
         self.root = Path(root)
         self.contains, self.excludes, self.pdf_names = contains, excludes, pdf_names
+        self.workbook_names = workbook_names
         self.pdf_available = False
         self.rows = defaultdict(list)
         self.pdfs_by_number = {}
@@ -210,7 +211,7 @@ class PartSearchEvidence:
         terms = list(dict.fromkeys(parse_search_query(self.contains)))
         path = str(self.root / row['path'])
         source_material = row['source_material']
-        fields = [('元Excelのパス', path), ('元シート名', row['sheet']), ('品番', row['number']),
+        fields = [('元シート名', row['sheet']), ('品番', row['number']),
                   ('PG名', row['pg']), ('元品名', row['source_name']), ('材料', source_material)]
         aliases = list(search_aliases(row, row['source_pg'], normalize_identifier(row['number']),
                                      source_material, compact_material(source_material), row['material']))
@@ -219,15 +220,20 @@ class PartSearchEvidence:
         if base_count != len(fields):
             fields = [('構成部品表の検索用索引', value) for value in indexed[:base_count]]
         fields += aliases
+        text = row['search_text']
+        if self.workbook_names:
+            fields.append(('構成部品表ファイル名', row['workbook_stem']))
+            text += '\0' + row['workbook_search']
+            indexed.append(row['workbook_search'])
         matches = []
-        bom_match = SearchTerms(terms).matches_all(row['search_text'])
+        bom_match = SearchTerms(terms).matches_all(text)
         if bom_match:
             for term in terms:
                 term_match = SearchTerms((term,))
-                for (label, value), text in zip(fields, indexed):
-                    if term_match.matches_all(text):
-                        if fold_search_kana(normalized(value)) != text:
-                            value = text
+                for (label, value), field_text in zip(fields, indexed):
+                    if term_match.matches_all(field_text):
+                        if fold_search_kana(normalized(value)) != field_text:
+                            value = field_text
                         match = (term, label, value)
                         if match not in matches:
                             matches.append(match)
@@ -246,6 +252,7 @@ class Catalog:
                 FROM parts p JOIN sheets s ON s.id=p.sheet_id JOIN workbooks w ON w.id=s.workbook_id
                 ORDER BY w.path,s.position,s.id,p.row_number,p.id''')]
         names = defaultdict(lambda: defaultdict(set))
+        workbooks = {}
         previous, last_pg = None, ''
         for row in self.rows:
             if row['sheet_id'] != previous:
@@ -266,6 +273,15 @@ class Catalog:
             row['source_pg'], row['source_material'] = pg, source_material
             row['source_name'] = str(row['name'] or '')
             row['assy'] = self.assy_aliases.get(row['sheet'], row['sheet'])
+            filename = row['filename']
+            if filename not in workbooks:
+                stem = Path(filename).stem
+                workbooks[filename] = stem, fold_search_kana(normalized(stem))
+            row['workbook_stem'], row['workbook_search'] = workbooks[filename]
+            # Published snapshots store the absolute workbook path first,
+            # followed by the five source fields separated by NUL.
+            if row['search_text'].count('\0') == 5:
+                _, _, row['search_text'] = row['search_text'].partition('\0')
             # Arrow PG is the same source row's inherited identifier, so searching
             # its actual number must find this row too (before grouping).
             aliases = search_aliases(row, pg, number, source_material, compact, material)
@@ -286,6 +302,7 @@ class Catalog:
         self.sheets = sorted({r['assy'] for r in self.rows})
 
     def matching_rows(self, *, contains='', excludes='', folders=(), sheets=(), ids='', start='', end='', vehicles=None,
+                      workbook_names=False,
                       pdfs_by_number=None, progress=None, progress_label='明細検索・部品集約'):
         included_terms = SearchTerms(parse_search_query(contains))
         excluded_terms = SearchTerms(parse_search_query(excludes))
@@ -312,6 +329,8 @@ class Catalog:
             if begin is not None and row['mtime'] < begin or finish is not None and row['mtime'] >= finish:
                 continue
             text = row['search_text']
+            if workbook_names:
+                text += '\0' + row['workbook_search']
             if excluded_terms.matches_any(text):
                 continue
             numbers = ()

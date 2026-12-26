@@ -14,6 +14,78 @@ from test_ui_state import load
 from composite_fixture import create
 
 
+async def check_tab_badges(scope, database):
+    import flet as ft
+
+    normal = scope['normal_mode']
+    composite = scope['composite_mode']
+    sheets = composite.sheet_stock
+    tabs = (normal.result_tab, normal.stack_tab, composite.result_tab, composite.stock_tab,
+            sheets.results_tab, sheets.stock_tab)
+
+    def assert_counts(positive):
+        pair = ((ft.Colors.TERTIARY, ft.Colors.ON_TERTIARY) if positive
+                else (ft.Colors.PRIMARY, ft.Colors.ON_PRIMARY))
+        for tab in tabs:
+            badge = tab.label.controls[1]
+            assert (int(badge.content.value) > 0) == positive
+            assert (badge.bgcolor, badge.content.color) == pair
+
+    original_theme = scope['theme_picker'].value
+
+    def set_theme(choice):
+        scope['theme_picker'].value = choice
+        scope['change_theme'](None)
+        assert normal.page.theme_mode == ft.ThemeMode(choice)
+
+    async def clear_all():
+        normal.close_preview()
+        normal.clear_conditions()
+        normal.query.value = '該当なしバッジ確認'
+        await normal.search()
+        assert await normal.commit([])
+        composite.replace_results([])
+        assert await composite.commit([])
+        sheets.replace_results([])
+        assert sheets.save([])
+
+    try:
+        normal.index_database = database
+        scope['mode_dropdown'].value = 'PDFファイル名'
+        scope['on_mode_change'](None)
+        await clear_all()
+        assert_counts(False)
+        normal.query.value = '作図照合'
+        with patch.object(normal, 'focus_search_preview', new_callable=AsyncMock):
+            await normal.search()
+        normal.select_all()
+        assert normal.selection_heading(False).controls[1].bgcolor == ft.Colors.PRIMARY
+        await normal.add_selected()
+        scope['mode_dropdown'].value = '複合'
+        scope['on_mode_change'](None)
+        composite.show_results()
+        await composite.search()
+        await composite.select_all()
+        assert composite.selection_badge.bgcolor == ft.Colors.SECONDARY
+        await composite.add_selected()
+        composite.show_sheets(False)
+        await composite.search()
+        sheets.select_all(True)
+        assert sheets.selection_badge.bgcolor == ft.Colors.SECONDARY
+        sheets.add()
+        for theme in ('dark', 'light'):
+            set_theme(theme)
+            assert_counts(True)
+        scope['mode_dropdown'].value = 'PDFファイル名'
+        scope['on_mode_change'](None)
+        await clear_all()
+        for theme in ('light', 'dark'):
+            set_theme(theme)
+            assert_counts(False)
+    finally:
+        set_theme(original_theme)
+
+
 async def exercise(scope, destination):
     import composite_catalog
     import flet as ft
@@ -52,6 +124,8 @@ async def exercise(scope, destination):
     filters = composite.filters
     assert len(mode_form.controls[0].controls) == 1
     assert composite.search_pdf_names.label == 'PDFファイル名からも検索' and not composite.search_pdf_names.value
+    assert composite.search_workbook_names.label == '構成部品表ファイル名からも検索'
+    assert not composite.search_workbook_names.value
     search_section = scope['fixed_controls'].content.controls[1]
     criteria_row = scope['criteria_row']
     assert search_section.controls[1] is criteria_row
@@ -66,7 +140,8 @@ async def exercise(scope, destination):
     assert search_section.spacing == composite.search_controls.spacing
     assert scope['reference_separator'].height == 2 * composite.query.height + composite.search_controls.spacing
     assert filters.content.controls == [composite.filter_fields, composite.filter_actions]
-    assert composite.filter_fields.controls == [composite.ids, composite.start, composite.end, composite.search_pdf_names]
+    assert composite.filter_fields.controls == [composite.ids, composite.start, composite.end,
+                                               composite.search_pdf_names, composite.search_workbook_names]
     assert [button.content for button in composite.filter_actions.controls] == [
         '架装種別', 'ASSY種別', '旧車両仕様', '新車両仕様']
     assert composite.new_specification_button.disabled
@@ -75,7 +150,8 @@ async def exercise(scope, destination):
         composite.resize_filter_row(width, left_edge)
         assert filters.padding.left == left_edge
         for row in filters.content.controls:
-            assert left_edge + sum(control.width for control in row.controls) + 3 * row.spacing <= filters.width
+            assert (left_edge + sum(control.width for control in row.controls)
+                    + (len(row.controls) - 1) * row.spacing <= filters.width)
         assert width <= filters.width < 1200
     composite.resize_filter_row(mode_form.width - left_edge)
     assert composite.query.input_filter is None and composite.exclude.input_filter is None
@@ -332,7 +408,8 @@ async def exercise(scope, destination):
         await normal.choose_folders()
         count, listing = filter_panel.count_label, filter_panel.listing
         assert filter_panel.is_open and not filter_panel.apply_button.disabled and '501件' in count.value
-        assert filter_panel.dialog.modal and filter_panel.listing.height > 200
+        assert filter_panel.dialog.modal and filter_panel.dialog.content.height > 200
+        assert listing.expand
         assert [row.controls[3].value for row in listing.controls] == ['（検索先直下）', 'タイプA', 'タイプB']
         listing.controls[1].controls[1].on_click(None)
         child = listing.controls[2].controls[2]
@@ -911,6 +988,18 @@ async def exercise(scope, destination):
         read_pdf_index.assert_not_called()
     assert not composite.sheet_stock.results
     composite.show_results()
+    composite.query.value = 'サンプル製品01$'
+    await composite.search()
+    assert not composite.results
+    composite.search_workbook_names.value = True
+    await composite.search()
+    assert composite.results and all(o['product_id'] == '2001'
+                                     for group in composite.results for o in group['occurrences'])
+    composite.show_sheets(False)
+    await composite.search()
+    assert composite.sheet_stock.results and all(row['product_id'] == '2001' for row in composite.sheet_stock.results)
+    composite.show_results()
+    composite.query.value = '作図照合'
     composite.search_pdf_names.value = True
     await composite.search()
     group, = composite.results
@@ -922,6 +1011,7 @@ async def exercise(scope, destination):
     dialog = composite.search_match_dialog
     listing = dialog.content.controls[1]
     assert '検索文字列  作図照合' in listing.controls[0].controls[1].value
+    assert listing.controls[0].controls[3].value == '構成部品表ファイル名からも検索  使用'
     values = [line.value for line in listing.controls[1:]]
     assert '元品名  位置決め板' in values
     assert '構成部品表に一致' not in values
@@ -937,6 +1027,7 @@ async def exercise(scope, destination):
     composite.show_results()
     composite.clear_conditions()
     assert not composite.search_pdf_names.value
+    assert not composite.search_workbook_names.value
     composite.query.value = 'SS400$'
     composite.ids.value = '0001'
     composite.exclude.value = 'first$'
@@ -977,10 +1068,13 @@ async def exercise(scope, destination):
     scope['on_mode_change'](None)
     assert composite.search_pdf_names.value and composite.query.value == 'U8246103-A'
     await serialized_row_lifecycle(destination)
+    await check_tab_badges(scope, lookup_demo/'pdf.sqlite')
     return ['composite grouping and filters', 'cold BOM pickers, apply, cancel and refreshed snapshot',
             'nested filter dialogs, clear scope and five-column ASSY',
             'search evidence uses the executed query and original occurrence; drawing-number path uses the matched PDF',
-            'optional PDF filename matches in part and sheet results', 'BOM-only ignores PDF exclusions for attachments',
+            'optional PDF and workbook filename matches in part and sheet results',
+            'six tab count badges change for positive counts in both themes',
+            'BOM-only ignores PDF exclusions for attachments',
             'missing PDF index keeps BOM matches', 'search mode survives switching views', 'reference order by mode',
             'part stock persistence', 'multiple PDF links',
             'preview toggle', 'PDF candidate keyboard and mouse navigation', '1500 parts select all', 'source sheet dispatch',

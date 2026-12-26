@@ -9870,6 +9870,121 @@ EXEを通常起動して【2】の1、2を確認する。
 ・RELEASE_NOTES.txt
 
 
+2026/12/27
+
+【v1.4.49 検索条件と元Excel・PDF操作の改善】
+
+【1．ブランチ切替】
+Set-Location 'C:\Users\shini\OneDrive\codes_od\new_search_app'
+git status -sb
+git rev-parse --short HEAD
+git switch -c codex/ui-v1.4.49
+git status -sb
+
+基点はv1.4.48（d186bb6）。切替後に連絡する。原本への反映後に次へ進む。
+
+【2．起動確認】
+& 'C:\dev\new_search_app\Scripts\python.exe' -B tools/composite_demo.py --new-sample
+
+〈構成部品表ファイル名からも検索〉
+1. 複合の検索文字列に「サンプル製品01$」を入力する。
+2. 「構成部品表ファイル名からも検索」をOFFにして検索し、0件になることを確認する。
+3. ONにして検索し、車番2001の明細だけが一致することを確認する。
+4. 部品結果の項番を押し、「構成部品表ファイル名」に「2001_サンプル製品01」が表示されることを確認する。
+5. 除く文字列に「サンプル製品01$」を入力して検索し、0件になることを確認する。
+6. 「条件クリア」を押し、「構成部品表ファイル名からも検索」がOFFであることを確認する。
+7. 検索文字列に「作図照合」を入力し、両方の「ファイル名からも検索」をONにする。
+8. 検索し、車番2001の位置決め板に「作図照合サンプル【８２４６１０３】.pdf」が付くことを確認する。
+
+〈フォルダ名の絞り込み〉
+1. 「PDFファイル名」モードに切り替え、検索文字列に「70000」を入力する。
+2. 「フォルダで絞り込み」を開き、タイプAを展開してグループ4を選ぶ。
+3. 「フォルダ名で絞り込み」に「ｸﾞﾙｰﾌﾟ２」を入力し、「グループ2」とその親が元の表記で表示されることを確認する。
+4. 入力を「タイプｂ」に変え、「タイプB」が元の表記で表示されることを確認する。
+5. 入力を消し、「グループ4」が選択済みであることを確認する。
+6. 「適用」を押してから検索し、タイプA／グループ4の「700003_候補1.pdf」を確認する。
+
+〈使用ASSYから元Excelを開く〉
+1. PowerShellに表示された「サンプル保存先」のパスの末尾に「\構成部品表\タイプA」を付け、Explorerのアドレス欄に入力する。
+2. Explorerから「0001_製品.xlsx」をダブルクリックし、Excelで「架台」シートを開く。
+3. 空いているセルJ20に「再利用確認」と入力してEnterで確定し、保存せずにExcelを開いたままにする。
+4. アプリの複合で「条件クリア」を押し、「SS400」で検索する。
+5. 品番／PG「U123」・材料「SS400」の使用ASSYで車番0001を探す。ホバーでフォルダ名「タイプA」とExcel名「0001_製品.xlsx」を確認する。
+6. 車番0001を押し、開いていた「架台」シートが前面に出て、セルJ20に未保存の「再利用確認」が残ることを確認する。
+7. Excelで空いているセルJ21を選び、F2を押してセル入力中にする。
+8. 入力を確定せず、アプリの同じ車番0001を押す。Excelでの入力完了後に開き直すよう案内されることを確認する。
+9. ExcelでEscを押して入力を抜け、使用ASSYの同じ車番0001を押して再び開けることを確認する。検証後はサンプルを保存せず閉じる。
+
+
+〈PDFプレビューのリンク〉
+1. PDFファイル名モードに切り替え、検索文字列「70000」で検索する。
+2. プレビュー左一覧のパスの文字を押し、Explorerで対象のPDFが選択されることを確認する。
+3. ファイル名の文字を押し、関連付けられたアプリで対象のPDFが開くことを確認する。
+4. 別の行の余白を押し、アプリ内のプレビューがその行のPDFに切り替わることを確認する。
+5. PDFストックに追加し、ストックのプレビューでも2〜4を確認する。
+6. 検索結果とストックのプレビューで、パスとファイル名が通常一覧と同じように下線なしで表示されることを確認する。
+
+〈材料の「2B」表記〉
+1. 複合に切り替え、「条件クリア」を押してから「SUS304」で検索する。
+2. 材料欄に「SUS304 t2.0 2B」と表示されることを確認する。
+3. 部品ストックに追加し、ストックと部品一覧Excelの材料欄でも同じ表示を確認する。
+
+
+〈タブの件数表示〉
+1. PDFファイル名の検索結果とストック、複合の部品検索結果・部品ストック・シート検索結果・シートストックを確認する。
+2. 検索やストック追加で各タブが1件以上になると件数の配色が変わることを確認する。
+3. 「設定」でダークとライトを切り替え、両方のテーマで件数を読めることを確認する。
+4. 該当しない条件で検索し、ストックを空にして、0件の配色に戻ることを確認する。
+
+
+【3．コミット・push】
+git status -sb
+git diff --check
+git diff --stat
+git ls-files --others --exclude-standard
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-only
+
+設定・ストック・DB・ログや、コミットする意図のない note.txt の変更が含まれていないことを確認する。
+
+git commit -m "feat: improve search filters and source file actions"
+git push -u origin codex/ui-v1.4.49
+
+【4．mainへ統合しタグを追加】
+git switch main
+git fetch origin
+git merge --ff-only origin/main
+git merge --ff-only codex/ui-v1.4.49
+git push origin main
+git tag --list v1.4.49
+git ls-remote --tags origin refs/tags/v1.4.49
+
+ローカル・リモートの双方にタグがないことを確認して実行する。
+
+git tag -a v1.4.49 -m "Release v1.4.49"
+git push origin v1.4.49
+
+【5．EXE作成とセルフテスト】
+& 'C:\dev\new_search_app_build_v112\Scripts\python.exe' tools/build_exe.py
+$LASTEXITCODE
+
+終了コード0を確認して実行する。
+
+$selftestDir = Join-Path $PWD ('work\v1449-selftest-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$exePath = Join-Path $PWD 'dist\図面PDF検索結合ツール (v1.4.49).exe'
+$testProcess = Start-Process -FilePath $exePath -ArgumentList @('--self-test', ('"' + $selftestDir + '"')) -WindowStyle Hidden -Wait -PassThru
+$testProcess.ExitCode
+Get-Content -LiteralPath (Join-Path $selftestDir 'SELFTEST_PASS.json')
+
+終了コード0、frozen=true、version=v1.4.49、checksに「release notes available in Settings」と「six tab count badges change for positive counts in both themes」があることを確認する。
+EXEを通常起動して【2】を確認する。
+
+【6．現地への持参物】
+・dist\図面PDF検索結合ツール (v1.4.49).exe
+・RELEASE_NOTES.txt（任意。EXEの「設定」→「リリースノート」でも閲覧可）
+
 
 
 

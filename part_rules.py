@@ -34,6 +34,10 @@ def display_material(compact):
 
 
 def space_after_thickness(material):
+    # The 2B finish starts with a digit, so identify it before reading a
+    # compacted value as a thickness followed by a letter.
+    material = re.sub(r'(t[0-9]+(?:[.,][0-9]+)?)\s*(2)\s*([Bb])(?![A-Za-z0-9])',
+                      r'\1 \2\3', material)
     return re.sub(r'(t[0-9]+(?:[.,][0-9]+)?)(?=[^0-9.,\s])', r'\1 ', material)
 
 

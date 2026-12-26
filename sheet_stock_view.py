@@ -4,6 +4,7 @@ from pathlib import Path
 
 import flet as ft
 
+from app_theme import update_tab_count
 import sheet_stock as stock
 from preview_layout import TOOLBAR_HEIGHT, TOOLBAR_SPACING
 from sheet_export import export_sheets
@@ -51,8 +52,8 @@ class SheetStockView:
         self.update_tabs()
 
     def update_tabs(self):
-        self.results_tab.label.controls[1].content.value = str(len(self.results))
-        self.stock_tab.label.controls[1].content.value = str(len(self.items))
+        update_tab_count(self.results_tab, len(self.results))
+        update_tab_count(self.stock_tab, len(self.items))
 
     def open(self, in_stock):
         self.in_stock = in_stock

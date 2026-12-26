@@ -11,7 +11,101 @@ from time import perf_counter
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import flet as ft
+
 from test_ui_state import load
+
+
+async def check_folder_name_filter(normal, pdf_catalog, pdfs):
+    mixed_name = 'ｶﾞｲﾄﾞ ＤＥＦ１２３'
+    mixed_path = f'親/{mixed_name}/drawing.pdf'
+    matches = pdf_catalog.FolderMatches(pdfs, {
+        (): [('root.pdf', 1)],
+        ('親', 'Parts ABC'): [('親/Parts ABC/drawing.pdf', 1)],
+        ('親', 'Other'): [('親/Other/drawing.pdf', 1)],
+        ('親', mixed_name): [(mixed_path, 1)],
+        ('親', 'グループ2'): [('親/グループ2/drawing.pdf', 1)],
+        ('別', '保管'): [('別/保管/drawing.pdf', 1)],
+    })
+    normal.folder_selection = {('別', '保管')}
+    old_results = normal.results
+    search_condition = (normal.query.value, normal.exclude.value, normal.filtered_count)
+    with patch.object(normal, 'scan_folders', new_callable=AsyncMock, return_value=matches):
+        await normal.choose_folders()
+    folders = normal.folder_filter
+    search = folders.dialog.content.controls[1]
+
+    def filter_names(value):
+        search.value = value
+        search.on_change(SimpleNamespace(control=search))
+
+    def labels():
+        return [row.controls[3].value for row in folders.listing.controls]
+
+    assert folders.dialog.content.height > min(800, max(260, (normal.page.height or 900) - 200))
+    assert labels() == ['（検索先直下）', '別', '保管', '親']
+    filter_names('　ａＢｃ　')
+    assert labels() == ['親', 'Parts ABC']
+    assert folders.draft == {('別', '保管')}
+    assert folders.count_label.value == '対象 1件'
+    checkbox = folders.listing.controls[1].controls[2]
+    checkbox.value = True
+    checkbox.on_change(SimpleNamespace(control=checkbox))
+    assert folders.draft == {('別', '保管'), ('親', 'Parts ABC')}
+    assert folders.count_label.value == '対象 2件'
+    filter_names('ｸﾞﾙｰﾌﾟ２')
+    assert labels() == ['親', 'グループ2']
+    filter_names('ガイド def123')
+    assert labels() == ['親', mixed_name]
+    match_row = folders.listing.controls[1]
+    assert match_row.controls[3].tooltip == f'親 / {mixed_name}'
+    checkbox = match_row.controls[2]
+    checkbox.value = True
+    checkbox.on_change(SimpleNamespace(control=checkbox))
+    assert matches.count({('親', mixed_name)}) == 1
+    assert Path(matches.results({('親', mixed_name)}, 1)[1][0]['path']) == pdfs / mixed_path
+    assert folders.count_label.value == '対象 3件'
+    filter_names('no folder')
+    assert folders.listing.controls[0].value == '該当するフォルダがありません'
+    assert folders.count_label.value == '対象 3件'
+    filter_names('')
+    assert labels() == ['（検索先直下）', '別', '保管', '親']
+    assert folders.listing.controls[2].controls[2].value
+    filter_names('abc')
+    folders.apply_button.on_click(None)
+    assert not folders.is_open
+    assert normal.folder_selection == {('別', '保管'), ('親', 'Parts ABC'), ('親', mixed_name)}
+    assert normal.results is old_results
+    assert (normal.query.value, normal.exclude.value, normal.filtered_count) == search_condition
+
+
+async def check_preview_links(normal):
+    current_index = normal.preview_index
+    target = (current_index + 1) % len(normal.preview_rows)
+    assert target != current_index
+    row = normal.preview_rows[target]
+    path_column, name_column = row.content.controls[1:3]
+    path_link = path_column.content.spans[0]
+    name_link = name_column.content.spans[0]
+    path = normal.preview_paths[target]
+
+    assert path_link.style is None and name_link.style is None
+    assert path_column.content.color is None
+    assert name_column.content.color == ft.Colors.PRIMARY
+
+    with patch.object(normal, 'open_pdf', new_callable=AsyncMock) as launch:
+        await path_link.on_click(None)
+        launch.assert_awaited_once_with(path, True)
+        assert normal.preview_index == current_index
+        launch.reset_mock()
+        await name_link.on_click(None)
+        launch.assert_awaited_once_with(path, False)
+        assert normal.preview_index == current_index
+        launch.reset_mock()
+        await row.on_click(None)
+        launch.assert_not_awaited()
+        assert normal.preview_index == target
+        await normal.preview_at(current_index)
 
 
 async def check_result_limit(normal, page, session, pdf_catalog, pdfs):
@@ -50,6 +144,7 @@ async def check_result_limit(normal, page, session, pdf_catalog, pdfs):
     assert normal.preview_panel.visible and len(normal.preview_rows) == 500
     assert normal.preview_index == 0 and normal.preview_focused
     assert normal.preview_paths[0] == normal.results[0]['path']
+    await check_preview_links(normal)
     started = perf_counter()
     await page.on_keyboard_event(SimpleNamespace(key='Arrow Down'))
     await page.on_keyboard_event(SimpleNamespace(key='Enter'))
@@ -415,6 +510,7 @@ async def run(root):
                 assert len(normal.results) == 2
                 clear_results = list(normal.results)
                 clear_stock = [dict(item) for item in normal.items]
+                await check_folder_name_filter(normal, pdf_catalog, pdfs)
                 normal.folder_selection = {('nested',)}
                 await normal.choose_folders()
                 assert normal.folder_filter.is_open
@@ -606,6 +702,7 @@ async def run(root):
                 assert normal.preview_heading.controls[2].width >= 220
                 await divider.control.on_horizontal_drag_end(SimpleNamespace(global_position=SimpleNamespace(x=470)))
                 assert normal.preview_panel.width == before_drag + 130
+                await check_preview_links(normal)
                 assert divider.drag_start is None
                 normal.close_preview()
                 assert not divider.control.visible
@@ -663,7 +760,7 @@ async def run(root):
                 key = logic.path_key(normal.preview_paths[0])
                 assert normal.preview_checks[key].disabled
                 preview_columns = normal.preview_rows[0].content.controls
-                assert 'ストック済' not in preview_columns[2].content.value
+                assert 'ストック済' not in preview_columns[2].content.spans[0].text
                 assert preview_columns[-1].content.controls[1].value == 'ストック済'
                 normal.preview_focused = True
                 await page.on_keyboard_event(SimpleNamespace(key='Enter'))

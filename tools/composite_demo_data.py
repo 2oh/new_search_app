@@ -12,7 +12,7 @@ from composite_catalog import normalized
 def expand_demo(database, root, pdf_root):
     root, pdf_root = Path(root), Path(pdf_root)
     names = ['ブラケット', '取付金具', '補強板', 'ベースプレート', 'カバー', 'ステー']
-    materials = ['SS400 t4.5', 'SUS304 t3.0', 'A5052 t2.0']
+    materials = ['SS400 t4.5', 'SUS304 t2.0 2B', 'A5052 t2.0']
     with closing(sqlite3.connect(database)) as db, db:
         sid = db.execute('SELECT MAX(id) FROM sheets').fetchone()[0]
         for product in range(2):

@@ -9,7 +9,7 @@ from time import perf_counter
 import flet as ft
 from assy_expansion_log import SLOW_EXPANSION_SECONDS, record_slow_expansion
 from part_rules import space_after_thickness
-from app_theme import assy_year_colors
+from app_theme import assy_year_colors, update_tab_count
 from composite_catalog import display_bom_folder
 from preview_keys import VERTICAL_KEYS, VerticalKeyRepeat
 from preview_layout import BUTTON_GAP, HINT_HEIGHT, TOOLBAR_SPACING, PreviewDivider
@@ -122,8 +122,8 @@ class CompositeRows:
 
     def render(self):
         groups = self.groups()
-        self.result_tab.label.controls[1].content.value = str(len(self.results))
-        self.stock_tab.label.controls[1].content.value = str(len(self.items))
+        update_tab_count(self.result_tab, len(self.results))
+        update_tab_count(self.stock_tab, len(self.items))
         self.update_list_actions()
         stacked = {g['key'] for g in self.items}
         updated = {}
